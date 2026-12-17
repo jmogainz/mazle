@@ -1,3 +1,7 @@
+import { createBeveledStarCanvas } from './rendering/beveledStar';
+import { drawInsetArrow } from './rendering/insetArrow';
+import { drawFloorCell, drawShallowBoard } from './rendering/shallowBoard';
+import { createOriginalCharacterCanvas, ORIGINAL_CHARACTER_BOUNDS } from './rendering/originalCharacter';
 import * as Phaser from 'phaser';
 import {
   TileType,
@@ -14,7 +18,6 @@ import type { HintMode } from './types';
 import { emitGameEvent, onGameEvent } from './events';
 import {
   simulateMove,
-  getDelta,
   iceMovementConfig,
   MovementConfig,
   positionKey,
@@ -56,151 +59,6 @@ function hslToPhaserColor(h: number, s: number, l: number): number {
   const g = Math.round(hueToRgb(hue) * 255);
   const b = Math.round(hueToRgb(hue - 1 / 3) * 255);
   return (r << 16) | (g << 8) | b;
-}
-
-/**
- * Arrow style for ledge tiles. Change this to experiment with different shapes.
- * Options: 'triangle' | 'chevron' | 'arrow' | 'doubleChevron'
- */
-const LEDGE_ARROW_STYLE: 'triangle' | 'chevron' | 'arrow' | 'doubleChevron' = 'chevron';
-
-/**
- * Draws a ledge arrow on the given graphics object.
- * @param g - Phaser Graphics object
- * @param cx - Center X position
- * @param cy - Center Y position
- * @param dir - Direction the arrow points ('up' | 'down' | 'left' | 'right')
- * @param size - Tile size
- * @param depth - 3D depth offset
- * @param scale - Scale factor (for different render contexts)
- */
-function drawLedgeArrow(
-  g: Phaser.GameObjects.Graphics,
-  cx: number,
-  cy: number,
-  dir: 'up' | 'down' | 'left' | 'right',
-  size: number,
-  depth: number,
-  scale: number = 1
-) {
-  const s = scale;
-  const lift = depth * 0.6;
-
-  // Rotate a point based on direction (base shape points "up")
-  const rotate = (p: { x: number; y: number }) => {
-    switch (dir) {
-      case 'up': return { x: p.x, y: p.y };
-      case 'down': return { x: -p.x, y: -p.y };
-      case 'right': return { x: -p.y, y: p.x };
-      case 'left': return { x: p.y, y: -p.x };
-    }
-  };
-
-  g.fillStyle(COLORS.LEDGE_ARROW);
-
-  switch (LEDGE_ARROW_STYLE) {
-    case 'triangle': {
-      // Original simple filled triangle
-      const baseWidth = size * 0.32;
-      const baseHeight = size * 0.20;
-      const shrink = 1 * s;
-      const halfW = baseWidth / 2;
-      const halfH = Math.max(baseHeight / 2 - shrink, 1);
-
-      const A = rotate({ x: 0, y: -halfH - lift });
-      const B = rotate({ x: -halfW, y: halfH });
-      const C = rotate({ x: halfW, y: halfH });
-      g.fillTriangle(cx + A.x, cy + A.y, cx + B.x, cy + B.y, cx + C.x, cy + C.y);
-      break;
-    }
-
-    case 'chevron': {
-      // Solid filled V-shape chevron
-      const armLength = size * 0.205; // ~15% smaller
-      const tipY = -armLength * 0.6 - lift;
-      const baseY = armLength * 0.5;
-      const wingX = armLength * 0.75;
-
-      // Nudge up-pointing arrow (LEDGE_DOWN) down a bit
-      const offsetY = dir === 'up' ? size * 0.03 : 0;
-
-      // Simple filled triangle (V pointing in direction)
-      const A = rotate({ x: 0, y: tipY }); // tip
-      const B = rotate({ x: -wingX, y: baseY }); // left wing
-      const C = rotate({ x: wingX, y: baseY }); // right wing
-      g.fillTriangle(cx + A.x, cy + A.y + offsetY, cx + B.x, cy + B.y + offsetY, cx + C.x, cy + C.y + offsetY);
-      break;
-    }
-
-    case 'arrow': {
-      // Classic arrow with stem
-      const headWidth = size * 0.28;
-      const headHeight = size * 0.14;
-      const stemWidth = size * 0.08;
-      const stemHeight = size * 0.12;
-      const halfHead = headWidth / 2;
-      const halfStem = stemWidth / 2;
-
-      // Arrow pointing up
-      const tipY = -headHeight - lift;
-      const headBaseY = 0 - lift;
-      const stemBottomY = stemHeight - lift;
-
-      const points = [
-        rotate({ x: 0, y: tipY }), // tip
-        rotate({ x: halfHead, y: headBaseY }), // right head
-        rotate({ x: halfStem, y: headBaseY }), // right stem top
-        rotate({ x: halfStem, y: stemBottomY }), // right stem bottom
-        rotate({ x: -halfStem, y: stemBottomY }), // left stem bottom
-        rotate({ x: -halfStem, y: headBaseY }), // left stem top
-        rotate({ x: -halfHead, y: headBaseY }), // left head
-      ];
-
-      g.beginPath();
-      g.moveTo(cx + points[0].x, cy + points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        g.lineTo(cx + points[i].x, cy + points[i].y);
-      }
-      g.closePath();
-      g.fillPath();
-      break;
-    }
-
-    case 'doubleChevron': {
-      // Two stacked chevrons (>>)
-      const armLength = size * 0.15;
-      const thickness = size * 0.06;
-      const halfThick = thickness / 2;
-      const spacing = size * 0.10;
-
-      const drawChevron = (offsetY: number) => {
-        const tipY = -armLength * 0.5 - lift + offsetY;
-        const baseY = armLength * 0.4 + offsetY;
-        const wingX = armLength * 0.6;
-
-        const points = [
-          rotate({ x: 0, y: tipY }),
-          rotate({ x: wingX, y: baseY }),
-          rotate({ x: wingX - halfThick * 1.5, y: baseY }),
-          rotate({ x: 0, y: tipY + thickness * 1.8 }),
-          rotate({ x: -wingX + halfThick * 1.5, y: baseY }),
-          rotate({ x: -wingX, y: baseY }),
-        ];
-
-        g.beginPath();
-        g.moveTo(cx + points[0].x, cy + points[0].y);
-        for (let i = 1; i < points.length; i++) {
-          g.lineTo(cx + points[i].x, cy + points[i].y);
-        }
-        g.closePath();
-        g.fillPath();
-      };
-
-      drawChevron(-spacing);
-      drawChevron(spacing);
-      break;
-    }
-  }
 }
 
 export class GameScene extends Phaser.Scene {
@@ -497,161 +355,45 @@ export class GameScene extends Phaser.Scene {
 
   private drawTiles() {
     this.tileGraphics = this.add.graphics();
+    const walls = this.add.graphics().setDepth(21);
+    const origin = { x: this.offsetX, y: this.offsetY };
+    this.cameras.main.setZoom(0.95, 0.87);
+    drawShallowBoard(this.tileGraphics, this.puzzle, origin, TILE_SIZE, 0, 'floor');
+    this.puzzle.tiles.forEach((row, y) => row.forEach((tile, x) => {
+      this.drawFloorMarkings(this.tileGraphics, tile, origin.x + x * TILE_SIZE, origin.y + y * TILE_SIZE);
+    }));
 
-    for (let y = 0; y < this.puzzle.height; y++) {
-      for (let x = 0; x < this.puzzle.width; x++) {
-        const tile = this.puzzle.tiles[y][x];
-        const px = this.offsetX + x * TILE_SIZE;
-        const py = this.offsetY + y * TILE_SIZE;
-
-        this.drawTile(px, py, tile, x, y);
-      }
-    }
+    const paintWalls = () => {
+      const background = getComputedStyle(document.documentElement).getPropertyValue('--color-background').trim();
+      drawShallowBoard(walls.clear(), this.puzzle, origin, TILE_SIZE, cssHexToPhaserColor(background) ?? 0xffffff, 'walls');
+    };
+    paintWalls();
+    const observer = new MutationObserver(paintWalls);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    walls.once('destroy', () => observer.disconnect());
   }
 
-  // hintLevel: 0 = none, 1 = path (lighter green), 2 = stop (brighter glow)
-  private drawTile(px: number, py: number, tile: TileType, gridX: number, gridY: number, hintLevel = 0) {
-    const g = this.tileGraphics;
+  private drawFloorMarkings(g: Phaser.GameObjects.Graphics, tile: TileType, x: number, y: number) {
     const size = TILE_SIZE;
-    const s = size / 32; // Scale factor based on original design (32px)
-
-    const isArchive = this.puzzle.variant === 'archive';
-
-    const padding = 2 * s; // Gap between tiles
-    const radius = 8 * s;
-    const depth = 4 * s;   // 3D lip height
-
-    const shadeColor = (color: number, factor: number): number => {
-      const r = Math.max(0, Math.min(255, Math.round(((color >> 16) & 0xff) * factor)));
-      const g = Math.max(0, Math.min(255, Math.round(((color >> 8) & 0xff) * factor)));
-      const b = Math.max(0, Math.min(255, Math.round((color & 0xff) * factor)));
-      return (r << 16) | (g << 8) | b;
-    };
-
-    // Helper: Draw a "Waffle Style" 3D Tile
-    const draw3DTile = (faceColor: number, edgeColor: number) => {
-      const x = px + padding;
-      const y = py + padding;
-      const w = size - padding * 2;
-      const h = size - padding * 2;
-
-      // Subtle layered glow for hinted tiles
-      if (hintLevel > 0) {
-        const glowColor = COLORS.HINT_GLOW;
-        const layers = 2;
-        const maxExpand = 4 * s;
-        const baseAlpha = hintLevel === 2 ? 0.08 : 0.05;
-        const maxAlpha = hintLevel === 2 ? 0.2 : 0.12;
-
-        for (let i = layers; i >= 1; i--) {
-          const expand = (i / layers) * maxExpand;
-          const alpha = baseAlpha + (1 - i / layers) * (maxAlpha - baseAlpha);
-
-          g.fillStyle(glowColor, alpha);
-          g.fillRoundedRect(
-            x - expand,
-            y - expand,
-            w + expand * 2,
-            h + expand * 2,
-            radius + expand
-          );
-        }
-      }
-
-      // Determine tile colors based on hint level
-      let actualFace = faceColor;
-      let actualEdge = edgeColor;
-
-      if (hintLevel === 2) {
-        // Stopping points: darker green
-        actualFace = COLORS.HINT_TILE_FACE;
-        actualEdge = COLORS.HINT_TILE_EDGE;
-      } else if (hintLevel === 1) {
-        // Intermediate path: lighter green
-        actualFace = COLORS.HINT_PATH_FACE;
-        actualEdge = COLORS.HINT_PATH_EDGE;
-      }
-
-      if (isArchive && hintLevel === 0) {
-        actualFace = shadeColor(actualFace, 0.88);
-        actualEdge = shadeColor(actualEdge, 0.88);
-      }
-
-      // 1. Draw Edge (Bottom Layer / Shadow)
-      g.fillStyle(actualEdge);
-      g.fillRoundedRect(x, y, w, h, radius);
-
-      // 2. Draw Face (Top Layer)
-      g.fillStyle(actualFace);
-      g.fillRoundedRect(x, y, w, h - depth, radius);
-    };
-
-    switch (tile) {
-      case TileType.GROUND:
-        draw3DTile(COLORS.GROUND_FACE, COLORS.GROUND_EDGE);
-        break;
-
-      case TileType.START:
-        draw3DTile(COLORS.START_FACE, COLORS.START_EDGE);
-        break;
-
-      case TileType.GOAL:
-        draw3DTile(COLORS.GOAL_FACE, COLORS.GOAL_EDGE);
-        break;
-
-      case TileType.WALL:
-        draw3DTile(COLORS.WALL_FACE, COLORS.WALL_EDGE);
-        break;
-
-      case TileType.ICE:
-        draw3DTile(COLORS.ICE_FACE, COLORS.ICE_EDGE);
-
-        // Frosty reflection lines (Clean simplified version)
-        {
-          const inset = 4 * s;
-          const faceX = px + padding + inset;
-          const faceY = py + padding + inset;
-          const faceW = size - padding * 2 - inset * 2;
-          const faceH = size - padding * 2 - depth - inset * 2;
-
-          // Subtle white reflection streaks
-          g.lineStyle(1 * s, 0xffffff, 0.65);
-
-          // Primary reflection
-          g.beginPath();
-          g.moveTo(faceX + faceW * 0.2, faceY + faceH * 0.8);
-          g.lineTo(faceX + faceW * 0.8, faceY + faceH * 0.2);
-          g.strokePath();
-
-          // Secondary small reflection
-          g.beginPath();
-          g.moveTo(faceX + faceW * 0.6, faceY + faceH * 0.9);
-          g.lineTo(faceX + faceW * 0.9, faceY + faceH * 0.6);
-          g.strokePath();
-        }
-        break;
-
-      case TileType.LEDGE_UP:
-      case TileType.LEDGE_DOWN:
-      case TileType.LEDGE_LEFT:
-      case TileType.LEDGE_RIGHT:
-        draw3DTile(COLORS.LEDGE_FACE, COLORS.LEDGE_EDGE);
-        {
-          const arrowCx = px + size / 2;
-          const arrowCy = py + size / 2 - depth / 2;
-          const arrowDir =
-            tile === TileType.LEDGE_UP ? 'down' :
-              tile === TileType.LEDGE_DOWN ? 'up' :
-                tile === TileType.LEDGE_RIGHT ? 'right' : 'left';
-          drawLedgeArrow(g, arrowCx, arrowCy, arrowDir, size, depth, s);
-        }
-        break;
-
-      case TileType.BOULDER:
-        // Draw ground first
-        draw3DTile(COLORS.GROUND_FACE, COLORS.GROUND_EDGE);
-        break;
+    const s = size / 32;
+    if (tile === TileType.GROUND) {
+      g.lineStyle(1 * s, 0x31462f, 0.62);
+      g.lineBetween(x + 10 * s, y + 10 * s, x + 11.5 * s, y + 10.6 * s);
+      g.lineBetween(x + 20.5 * s, y + 14.5 * s, x + 19 * s, y + 15.1 * s);
+      g.lineBetween(x + 13.5 * s, y + 22.5 * s, x + 15 * s, y + 22 * s);
     }
+    if (tile === TileType.ICE) {
+      g.lineStyle(0.8 * s, 0xffffff, 0.38);
+      g.lineBetween(x + size * 0.30, y + size * 0.66, x + size * 0.65, y + size * 0.31);
+      g.lineBetween(x + size * 0.59, y + size * 0.70, x + size * 0.75, y + size * 0.54);
+    }
+    const direction = this.movementConfig.ledgeEntryRules.get(tile);
+    if (direction !== undefined) drawInsetArrow(g, x + size / 2, y + size / 2, size, direction);
+  }
+
+  private drawFlatTint(g: Phaser.GameObjects.Graphics, tile: TileType, color: number) {
+    drawFloorCell(g, -TILE_SIZE / 2, -TILE_SIZE / 2, TILE_SIZE, color);
+    this.drawFloorMarkings(g, tile, -TILE_SIZE / 2, -TILE_SIZE / 2);
   }
 
   private createGoal() {
@@ -664,52 +406,11 @@ export class GameScene extends Phaser.Scene {
 
     const s = TILE_SIZE / 32;
 
-    // 3D Star Drawing Helper - Returns Graphics, centered at 0,0
-    const createStarGraphics = (color: number, outlineColor?: number) => {
-      const star = this.add.graphics();
-      star.fillStyle(color);
-      if (outlineColor !== undefined) {
-        star.lineStyle(.5 * s, outlineColor);
-      }
-
-      const points = 5;
-      const outerRadius = 11 * s;
-      const innerRadius = 4.5 * s;  // balance between sharp and soft angles
-      const rot = Math.PI / 2 * 3;
-      const step = Math.PI / points;
-
-      star.beginPath();
-      star.moveTo(0, -outerRadius); // offsetY removed (is 0)
-      for (let i = 0; i < points; i++) {
-        star.lineTo(
-          Math.cos(rot + step * i * 2) * outerRadius,
-          Math.sin(rot + step * i * 2) * outerRadius
-        );
-        star.lineTo(
-          Math.cos(rot + step * (i * 2 + 1)) * innerRadius,
-          Math.sin(rot + step * (i * 2 + 1)) * innerRadius
-        );
-      }
-      star.lineTo(0, -outerRadius);
-      star.closePath();
-      star.fillPath();
-      if (outlineColor !== undefined) {
-        star.strokePath();
-      }
-
-      return star;
-    };
-
-    // 1. Draw Shadow/Edge (Dark Yellow) - Offset slightly down from face center
-    const edge = createStarGraphics(0xdaa520);
-    edge.y = 2 * s;
-    this.goalSprite.add(edge);
-
-    // 2. Draw Face (Bright Gold) - On face center
-    // Use darker gold/brown for outline (Dark Goldenrod: 0xb8860b)
-    const face = createStarGraphics(0xffd700, 0xb8860b);
-    face.y = 0;
+    const textureKey = 'mazle-beveled-goal-v1';
+    if (!this.textures.exists(textureKey)) this.textures.addCanvas(textureKey, createBeveledStarCanvas());
+    const face = this.add.image(0, 0, textureKey).setDisplaySize(25.2 * s, 25.2 * s);
     this.goalSprite.add(face);
+    const restScale = face.scaleX;
 
     // Periodic Pulse & Spin Animation
     this.time.addEvent({
@@ -720,20 +421,19 @@ export class GameScene extends Phaser.Scene {
 
         // Spin
         this.tweens.add({
-          targets: [edge, face],
+          targets: [face],
           angle: 360,
           duration: 1000,
           ease: 'Cubic.easeInOut',
           onComplete: () => {
-            edge.angle = 0;
             face.angle = 0;
           }
         });
 
         // Pulse
         this.tweens.add({
-          targets: [edge, face],
-          scale: 1.25,
+          targets: [face],
+          scale: restScale * 1.15,
           duration: 500,
           yoyo: true,
           ease: 'Sine.easeInOut'
@@ -765,6 +465,7 @@ export class GameScene extends Phaser.Scene {
   ) {
     const { s, faceColor, edgeColor, shape, dead } = opts;
     
+    targetContainer.getByName('cube_sprite')?.destroy();
     // Clear any existing graphics
     g.clear();
     
@@ -805,6 +506,16 @@ export class GameScene extends Phaser.Scene {
     // Shadow
     g.fillStyle(0x000000, 0.25);
     g.fillEllipse(0, 8 * s, 16 * s, 6 * s);
+
+    if (shape === 'cube') {
+      const key = `cube-${faceColor}-${edgeColor}-${dead}`;
+      if (!this.textures.exists(key)) this.textures.addCanvas(key, createOriginalCharacterCanvas(faceColor, edgeColor, dead));
+      const { width, height, presenceScale } = ORIGINAL_CHARACTER_BOUNDS;
+      const cube = this.add.image(0, -s, key).setName('cube_sprite');
+      cube.setDisplaySize(width * s * presenceScale, height * s * presenceScale);
+      targetContainer.add(cube);
+      return;
+    }
 
     if (shape === 'pyramid') {
       const top = { x: 0, y: -12 * s };
@@ -1417,76 +1128,8 @@ export class GameScene extends Phaser.Scene {
 
   // Draw a tile for analysis overlay (similar to hint tiles but no shake)
   private drawAnalysisTileGraphics(g: Phaser.GameObjects.Graphics, tile: TileType, isIntermediate = false) {
-    const size = TILE_SIZE;
-    const s = size / 32;
-    const padding = 2 * s;
-    const radius = 8 * s;
-    const depth = 4 * s;
+    this.drawFlatTint(g, tile, isIntermediate ? COLORS.HINT_PATH_FACE : COLORS.HINT_TILE_FACE);
 
-    const x = -size / 2 + padding;
-    const y = -size / 2 + padding;
-    const w = size - padding * 2;
-    const h = size - padding * 2;
-
-    // Glow (subtle)
-    const glowColor = COLORS.HINT_GLOW;
-    const layers = 2;
-    const maxExpand = 4 * s;
-
-    for (let i = layers; i >= 1; i--) {
-      const expand = (i / layers) * maxExpand;
-      const alpha = 0.05 + (1 - i / layers) * 0.15;
-
-      g.fillStyle(glowColor, alpha);
-      g.fillRoundedRect(
-        x - expand,
-        y - expand,
-        w + expand * 2,
-        h + expand * 2,
-        radius + expand
-      );
-    }
-
-    // Tile colors
-    const faceColor = isIntermediate ? COLORS.HINT_PATH_FACE : COLORS.HINT_TILE_FACE;
-    const edgeColor = isIntermediate ? COLORS.HINT_PATH_EDGE : COLORS.HINT_TILE_EDGE;
-
-    // Edge
-    g.fillStyle(edgeColor);
-    g.fillRoundedRect(x, y, w, h, radius);
-
-    // Face
-    g.fillStyle(faceColor);
-    g.fillRoundedRect(x, y, w, h - depth, radius);
-
-    // Ice reflection lines
-    if (tile === TileType.ICE) {
-      const inset = 4 * s;
-      const faceX = x + inset;
-      const faceY = y + inset;
-      const faceW = w - inset * 2;
-      const faceH = h - depth - inset * 2;
-
-      g.lineStyle(1 * s, 0xffffff, 0.65);
-      g.beginPath();
-      g.moveTo(faceX + faceW * 0.2, faceY + faceH * 0.8);
-      g.lineTo(faceX + faceW * 0.8, faceY + faceH * 0.2);
-      g.strokePath();
-      g.beginPath();
-      g.moveTo(faceX + faceW * 0.6, faceY + faceH * 0.9);
-      g.lineTo(faceX + faceW * 0.9, faceY + faceH * 0.6);
-      g.strokePath();
-    }
-
-    // Ledge arrows
-    if (tile === TileType.LEDGE_UP || tile === TileType.LEDGE_DOWN ||
-      tile === TileType.LEDGE_LEFT || tile === TileType.LEDGE_RIGHT) {
-      const arrowDir =
-        tile === TileType.LEDGE_UP ? 'down' :
-          tile === TileType.LEDGE_DOWN ? 'up' :
-            tile === TileType.LEDGE_RIGHT ? 'right' : 'left';
-      drawLedgeArrow(g, 0, -depth / 2, arrowDir, size, depth, s);
-    }
   }
 
   // Draw dead character markers at failure points with attempt numbers
@@ -2091,15 +1734,6 @@ export class GameScene extends Phaser.Scene {
     this.hintTileContainers.forEach(c => c.destroy());
     this.hintTileContainers = [];
 
-    this.tileGraphics.clear();
-    for (let y = 0; y < this.puzzle.height; y++) {
-      for (let x = 0; x < this.puzzle.width; x++) {
-        const tile = this.puzzle.tiles[y][x];
-        const px = this.offsetX + x * TILE_SIZE;
-        const py = this.offsetY + y * TILE_SIZE;
-        this.drawTile(px, py, tile, x, y, 0);
-      }
-    }
   }
 
   private redrawHintOverlays() {
@@ -2143,18 +1777,12 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // Redraw the entire tilemap - draw non-hinted tiles normally
-    this.tileGraphics.clear();
-
     // Collect hinted tiles to draw separately
     const hintedTileData: { x: number; y: number; tile: TileType; hintLevel: number }[] = [];
 
     for (let y = 0; y < this.puzzle.height; y++) {
       for (let x = 0; x < this.puzzle.width; x++) {
         const tile = this.puzzle.tiles[y][x];
-        const px = this.offsetX + x * TILE_SIZE;
-        const py = this.offsetY + y * TILE_SIZE;
-
         const key = positionKey({ x, y });
 
         // Determine hint level: 2 = stop tile, 1 = intermediate path, 0 = none
@@ -2166,11 +1794,7 @@ export class GameScene extends Phaser.Scene {
         }
 
         if (hintLevel > 0) {
-          // Draw base tile without hint, collect for animated overlay
-          this.drawTile(px, py, tile, x, y, 0);
           hintedTileData.push({ x, y, tile, hintLevel });
-        } else {
-          this.drawTile(px, py, tile, x, y, 0);
         }
       }
     }
@@ -2215,82 +1839,8 @@ export class GameScene extends Phaser.Scene {
 
   // Draw a hinted tile into a graphics object (centered at 0,0)
   private drawHintedTileGraphics(g: Phaser.GameObjects.Graphics, tile: TileType, hintLevel: number) {
-    const size = TILE_SIZE;
-    const s = size / 32;
-    const padding = 2 * s;
-    const radius = 8 * s;
-    const depth = 4 * s;
+    this.drawFlatTint(g, tile, hintLevel === 2 ? COLORS.HINT_TILE_FACE : COLORS.HINT_PATH_FACE);
 
-    const x = -size / 2 + padding;
-    const y = -size / 2 + padding;
-    const w = size - padding * 2;
-    const h = size - padding * 2;
-
-    // Glow
-    const glowColor = COLORS.HINT_GLOW;
-    const layers = 2;
-    const maxExpand = 4 * s;
-    const baseAlpha = hintLevel === 2 ? 0.08 : 0.05;
-    const maxAlpha = hintLevel === 2 ? 0.2 : 0.12;
-
-    for (let i = layers; i >= 1; i--) {
-      const expand = (i / layers) * maxExpand;
-      const alpha = baseAlpha + (1 - i / layers) * (maxAlpha - baseAlpha);
-
-      g.fillStyle(glowColor, alpha);
-      g.fillRoundedRect(
-        x - expand,
-        y - expand,
-        w + expand * 2,
-        h + expand * 2,
-        radius + expand
-      );
-    }
-
-    // Tile colors
-    const faceColor = hintLevel === 2 ? COLORS.HINT_TILE_FACE : COLORS.HINT_PATH_FACE;
-    const edgeColor = hintLevel === 2 ? COLORS.HINT_TILE_EDGE : COLORS.HINT_PATH_EDGE;
-
-    // Edge
-    g.fillStyle(edgeColor);
-    g.fillRoundedRect(x, y, w, h, radius);
-
-    // Face
-    g.fillStyle(faceColor);
-    g.fillRoundedRect(x, y, w, h - depth, radius);
-
-    // Ice reflection lines
-    if (tile === TileType.ICE) {
-      const inset = 4 * s;
-      const faceX = x + inset;
-      const faceY = y + inset;
-      const faceW = w - inset * 2;
-      const faceH = h - depth - inset * 2;
-
-      g.lineStyle(1 * s, 0xffffff, 0.65);
-
-      // Primary reflection
-      g.beginPath();
-      g.moveTo(faceX + faceW * 0.2, faceY + faceH * 0.8);
-      g.lineTo(faceX + faceW * 0.8, faceY + faceH * 0.2);
-      g.strokePath();
-
-      // Secondary small reflection
-      g.beginPath();
-      g.moveTo(faceX + faceW * 0.6, faceY + faceH * 0.9);
-      g.lineTo(faceX + faceW * 0.9, faceY + faceH * 0.6);
-      g.strokePath();
-    }
-
-    // Ledge arrows
-    if (tile === TileType.LEDGE_UP || tile === TileType.LEDGE_DOWN ||
-      tile === TileType.LEDGE_LEFT || tile === TileType.LEDGE_RIGHT) {
-      const arrowDir =
-        tile === TileType.LEDGE_UP ? 'down' :
-          tile === TileType.LEDGE_DOWN ? 'up' :
-            tile === TileType.LEDGE_RIGHT ? 'right' : 'left';
-      drawLedgeArrow(g, 0, -depth / 2, arrowDir, size, depth, s);
-    }
   }
 
   // Show a specific attempt's path (for review mode)
@@ -2438,80 +1988,8 @@ export class GameScene extends Phaser.Scene {
 
   // Same as drawHintedTileGraphics but with ATTEMPT colors
   private drawReviewTileGraphics(g: Phaser.GameObjects.Graphics, tile: TileType, level: number) {
-    const size = TILE_SIZE;
-    const s = size / 32;
-    const padding = 2 * s;
-    const radius = 8 * s;
-    const depth = 4 * s;
+    this.drawFlatTint(g, tile, level === 2 ? COLORS.ATTEMPT_TILE_FACE : COLORS.ATTEMPT_PATH_FACE);
 
-    const x = -size / 2 + padding;
-    const y = -size / 2 + padding;
-    const w = size - padding * 2;
-    const h = size - padding * 2;
-
-    const glowColor = COLORS.ATTEMPT_GLOW;
-    const layers = 2;
-    const maxExpand = 4 * s;
-    const baseAlpha = level === 2 ? 0.08 : 0.05;
-    const maxAlpha = level === 2 ? 0.2 : 0.12;
-
-    for (let i = layers; i >= 1; i--) {
-      const expand = (i / layers) * maxExpand;
-      const alpha = baseAlpha + (1 - i / layers) * (maxAlpha - baseAlpha);
-
-      g.fillStyle(glowColor, alpha);
-      g.fillRoundedRect(
-        x - expand,
-        y - expand,
-        w + expand * 2,
-        h + expand * 2,
-        radius + expand
-      );
-    }
-
-    const faceColor = level === 2 ? COLORS.ATTEMPT_TILE_FACE : COLORS.ATTEMPT_PATH_FACE;
-    const edgeColor = level === 2 ? COLORS.ATTEMPT_TILE_EDGE : COLORS.ATTEMPT_PATH_EDGE;
-
-    // Edge
-    g.fillStyle(edgeColor);
-    g.fillRoundedRect(x, y, w, h, radius);
-
-    // Face
-    g.fillStyle(faceColor);
-    g.fillRoundedRect(x, y, w, h - depth, radius);
-
-    // Ice reflection lines
-    if (tile === TileType.ICE) {
-      const inset = 4 * s;
-      const faceX = x + inset;
-      const faceY = y + inset;
-      const faceW = w - inset * 2;
-      const faceH = h - depth - inset * 2;
-
-      g.lineStyle(1 * s, 0xffffff, 0.65);
-
-      // Primary reflection
-      g.beginPath();
-      g.moveTo(faceX + faceW * 0.2, faceY + faceH * 0.8);
-      g.lineTo(faceX + faceW * 0.8, faceY + faceH * 0.2);
-      g.strokePath();
-
-      // Secondary small reflection
-      g.beginPath();
-      g.moveTo(faceX + faceW * 0.6, faceY + faceH * 0.9);
-      g.lineTo(faceX + faceW * 0.9, faceY + faceH * 0.6);
-      g.strokePath();
-    }
-
-    // Ledge arrows
-    if (tile === TileType.LEDGE_UP || tile === TileType.LEDGE_DOWN ||
-      tile === TileType.LEDGE_LEFT || tile === TileType.LEDGE_RIGHT) {
-      const arrowDir =
-        tile === TileType.LEDGE_UP ? 'down' :
-          tile === TileType.LEDGE_DOWN ? 'up' :
-            tile === TileType.LEDGE_RIGHT ? 'right' : 'left';
-      drawLedgeArrow(g, 0, -depth / 2, arrowDir, size, depth, s);
-    }
   }
 
   // Get current game state in serializable format for localStorage persistence

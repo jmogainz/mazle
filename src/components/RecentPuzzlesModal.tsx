@@ -66,14 +66,17 @@ function RecentPuzzlesModal({ stats, accountHistory, onClose, onPlay, onShare, d
       const attempts = buildAttemptsFromScores(entry.attemptScores ?? null, attemptsUsed);
       map.set(entry.date, {
         date: entry.date,
+        mode: entry.mode ?? 'trail',
         completed: !!entry.completed,
-        failed: !entry.completed,
-        moveCount: 0,
+        failed: entry.mode === 'classic' ? !entry.completed : false,
+        moveCount: entry.moveCount ?? 0,
         timeMs: entry.timeMs ?? 0,
         puzzleNumber: Number.isFinite(entry.puzzleNumber)
           ? entry.puzzleNumber
           : getPuzzleNumberFromNyDateString(entry.date),
-        optimalMoves: 10,
+        optimalMoves: entry.par ?? 10,
+        par: entry.par ?? undefined,
+        cleanPar: entry.cleanPar ?? undefined,
         attemptsUsed,
         attempts,
       });

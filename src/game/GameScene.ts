@@ -1,6 +1,6 @@
 import { createBeveledStarCanvas } from './rendering/beveledStar';
 import { drawInsetArrow } from './rendering/insetArrow';
-import { drawFloorCell, drawShallowBoard } from './rendering/shallowBoard';
+import { drawFloorCell, drawShallowBoard, projectRoomVertex, roomCamera } from './rendering/shallowBoard';
 import { createOriginalCharacterCanvas, ORIGINAL_CHARACTER_BOUNDS } from './rendering/originalCharacter';
 import * as Phaser from 'phaser';
 import {
@@ -9,6 +9,7 @@ import {
   Position,
   PuzzleData,
   GameState,
+  GameMode,
   COLORS,
   TILE_SIZE,
   HINTS_ENABLED,
@@ -70,10 +71,13 @@ export class GameScene extends Phaser.Scene {
   private tileGraphics!: Phaser.GameObjects.Graphics;
   private hintTileContainers: Phaser.GameObjects.Container[] = [];
   private hintTileTweens: Phaser.Tweens.Tween[] = [];
+  private fadingHintContainers: Phaser.GameObjects.Container[] = [];
+  private hintFadeTweens: Phaser.Tweens.Tween[] = [];
   private reviewTileContainers: Phaser.GameObjects.Container[] = [];
   private reviewTileTweens: Phaser.Tweens.Tween[] = [];
   private goalSprite!: Phaser.GameObjects.Container;
   private flashOverlay!: Phaser.GameObjects.Graphics;
+  private gameOverFlashTween: Phaser.Tweens.Tween | null = null;
   private isAnimating = false;
   private pauseStartedAtMs: number | null = null;
   private cursors: Phaser.Types.Input.Keyboard.CursorKeys | null = null;
@@ -86,10 +90,12 @@ export class GameScene extends Phaser.Scene {
   private hintsEnabled = HINTS_ENABLED;
   private hintMode: HintMode = DEFAULT_HINT_MODE;
   private maxLives = DEFAULT_LIVES; // Configurable via dev tools
+  private gameMode: GameMode = 'classic';
 
   private analysisObjects: Phaser.GameObjects.GameObject[] = [];
   private analysisTimers: Phaser.Time.TimerEvent[] = [];
   private analysisTweens: Phaser.Tweens.Tween[] = [];
+  private analysisInProgress = false;
   private analysisCompleted = false; // Track if analysis animation finished playing
 
   private solutionIndexByKey: Map<string, number> | null = null;
@@ -220,8 +226,11 @@ export class GameScene extends Phaser.Scene {
     this.load.svg('penguin_char', '/assets/images/penguin.svg', { width: 32, height: 32 });
   }
 
-  init(data: { puzzle: PuzzleData; cosmetics?: { characterId?: string | null; skinId?: string | null } }) {
+  init(data: { puzzle: PuzzleData; cosmetics?: { characterId?: string | null; skinId?: string | null }; mode?: GameMode }) {
     this.puzzle = data.puzzle;
+    this.gameMode = data.mode === 'trail' ? 'trail' : 'classic';
+    // Open Trail v1 has no lives-based hint system.
+    this.hintsEnabled = this.gameMode === 'trail' ? false : HINTS_ENABLED;
     this.applyCosmetics({
       characterId: typeof data.cosmetics?.characterId === 'string' ? data.cosmetics.characterId : undefined,
       skinId: typeof data.cosmetics?.skinId === 'string' ? data.cosmetics.skinId : undefined,
@@ -357,7 +366,14 @@ export class GameScene extends Phaser.Scene {
     this.tileGraphics = this.add.graphics();
     const walls = this.add.graphics().setDepth(21);
     const origin = { x: this.offsetX, y: this.offsetY };
-    this.cameras.main.setZoom(0.95, 0.87);
+    const boardWidth = this.puzzle.width * TILE_SIZE;
+    const boardHeight = this.puzzle.height * TILE_SIZE;
+    const zoom = Math.min(this.scale.width / boardWidth, this.scale.height / boardHeight);
+    this.cameras.main.setZoom(zoom);
+    this.cameras.main.centerOn(
+      origin.x + boardWidth / 2,
+      origin.y + boardHeight / 2
+    );
     drawShallowBoard(this.tileGraphics, this.puzzle, origin, TILE_SIZE, 0, 'floor');
     this.puzzle.tiles.forEach((row, y) => row.forEach((tile, x) => {
       this.drawFloorMarkings(this.tileGraphics, tile, origin.x + x * TILE_SIZE, origin.y + y * TILE_SIZE);
@@ -454,8 +470,8 @@ export class GameScene extends Phaser.Scene {
 
     // Classic little character with eyes (returns from pre-overhaul)
     this.playerBody = this.add.graphics();
-    this.redrawPlayer();
     this.player.add(this.playerBody);
+    this.redrawPlayer();
   }
 
   private drawCharacterGraphic(
@@ -631,7 +647,27 @@ export class GameScene extends Phaser.Scene {
   private createFlashOverlay() {
     this.flashOverlay = this.add.graphics();
     this.flashOverlay.fillStyle(0xff0000, 1);
-    this.flashOverlay.fillRect(0, 0, this.scale.width, this.scale.height);
+    if (this.puzzle.width > 2 && this.puzzle.height > 2) {
+      const boardWidth = this.puzzle.width * TILE_SIZE;
+      const boardHeight = this.puzzle.height * TILE_SIZE;
+      const camera = roomCamera(boardWidth, boardHeight, TILE_SIZE);
+      const topLeft = projectRoomVertex({ x: TILE_SIZE, y: TILE_SIZE }, camera.wallHeight, camera);
+      const bottomRight = projectRoomVertex(
+        { x: boardWidth - TILE_SIZE, y: boardHeight - TILE_SIZE },
+        camera.wallHeight,
+        camera
+      );
+      const cornerRadius = (8 * TILE_SIZE / 32) * (camera.distance / (camera.distance - camera.wallHeight));
+      this.flashOverlay.fillRoundedRect(
+        this.offsetX + topLeft.x,
+        this.offsetY + topLeft.y,
+        bottomRight.x - topLeft.x,
+        bottomRight.y - topLeft.y,
+        cornerRadius
+      );
+    } else {
+      this.flashOverlay.fillRect(0, 0, this.scale.width, this.scale.height);
+    }
     this.flashOverlay.setAlpha(0);
     this.flashOverlay.setDepth(100); // Ensure it's on top
   }
@@ -681,11 +717,22 @@ export class GameScene extends Phaser.Scene {
     this.handleStandardMove(dir);
   }
 
+  private getPlayerCanvasPoint(pos: Position): { x: number; y: number } {
+    const camera = this.cameras.main;
+    const worldX = this.offsetX + pos.x * TILE_SIZE + TILE_SIZE / 2;
+    const worldY = this.offsetY + pos.y * TILE_SIZE + TILE_SIZE / 2 - this.tileFaceLift;
+    return {
+      x: (worldX - camera.worldView.x) * camera.zoom,
+      y: (worldY - camera.worldView.y) * camera.zoom,
+    };
+  }
+
   private handleLifeLost(finalPos: Position) {
+    // Open Trail never loses lives; every accepted move is valid and simply counted.
+    if (this.gameMode === 'trail') return;
+    const playerCanvasPoint = this.getPlayerCanvasPoint(finalPos);
     this.gameState.lives--;
-    if (this.puzzle.variant !== 'adventure') {
-      this.gameState.penaltyTimeMs += PENALTY_MS; // Daily/archive 30s penalty
-    }
+    this.gameState.penaltyTimeMs += PENALTY_MS; // Daily/archive 30s penalty
 
     // Penalty animation is now handled by DOM (GameUI) for proper z-index control
 
@@ -709,13 +756,12 @@ export class GameScene extends Phaser.Scene {
     if (this.gameState.lives <= 0) {
       this.gameState.currentAttemptMoves = this.getAttemptMoveLimit();
       emitGameEvent('stateUpdate', { ...this.gameState });
-      if (this.puzzle.variant !== 'adventure') {
-        emitGameEvent('lifeLost', {
-          lives: this.gameState.lives,
-          penaltyMs: PENALTY_MS,
-          finalPos: finalPos
-        });
-      }
+      emitGameEvent('lifeLost', {
+        lives: this.gameState.lives,
+        penaltyMs: PENALTY_MS,
+        finalPos: finalPos,
+        canvasPoint: playerCanvasPoint
+      });
       this.handleGameOver();
       return;
     }
@@ -733,13 +779,12 @@ export class GameScene extends Phaser.Scene {
     }
 
     emitGameEvent('stateUpdate', { ...this.gameState });
-    if (this.puzzle.variant !== 'adventure') {
-      emitGameEvent('lifeLost', {
-        lives: this.gameState.lives,
-        penaltyMs: PENALTY_MS,
-        finalPos: finalPos
-      });
-    }
+    emitGameEvent('lifeLost', {
+      lives: this.gameState.lives,
+      penaltyMs: PENALTY_MS,
+      finalPos: finalPos,
+      canvasPoint: playerCanvasPoint
+    });
 
     // Block input during respawn sequence
     this.isAnimating = true;
@@ -845,34 +890,30 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.shake(400, 0.015);
     this.flashOverlay.setAlpha(0.5);
 
+    if (this.gameOverFlashTween) {
+      this.gameOverFlashTween.stop();
+      this.gameOverFlashTween = null;
+    }
+
     // Linger the flash then fade
-    this.tweens.add({
+    this.gameOverFlashTween = this.tweens.add({
       targets: this.flashOverlay,
       alpha: 0,
       duration: 600,
       delay: 200, // Linger for 200ms before fading
       ease: 'Quad.easeOut',
       onComplete: () => {
-        const emitFailure = () => {
-          emitGameEvent('gameComplete', {
-            moveCount: this.gameState.moveCount,
-            timeMs: ((this.gameState.endTime ?? this.gameState.startTime) - this.gameState.startTime) + this.gameState.penaltyTimeMs,
-            optimalMoves: this.puzzle.optimalMoves,
-            failed: true,
-            attempts: this.gameState.attempts,
-            solutionPath: this.puzzle.solutionPath,
-          });
-        };
+        this.gameOverFlashTween = null;
+        if (!this.gameState.isComplete) return;
 
-        // Adventure levels are designed for replay. Revealing the canonical
-        // route on a failed run both spoils the level and delays the retry UI.
-        if (this.puzzle.variant === 'adventure') {
-          emitFailure();
-          return;
-        }
-
-        // Show analysis first, then emit gameComplete when animation finishes
-        this.drawEndGameAnalysis(emitFailure);
+        emitGameEvent('gameComplete', {
+          moveCount: this.gameState.moveCount,
+          timeMs: ((this.gameState.endTime ?? this.gameState.startTime) - this.gameState.startTime) + this.gameState.penaltyTimeMs,
+          optimalMoves: this.puzzle.optimalMoves,
+          failed: true,
+          attempts: this.gameState.attempts,
+          solutionPath: this.puzzle.solutionPath,
+        });
       }
     });
   }
@@ -883,17 +924,21 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // If analysis already completed, don't replay - just fire onComplete
-    if (this.analysisCompleted) {
-      onComplete?.();
+    // Prevent replaying when completed or double-starting while running
+    if (this.analysisCompleted || this.analysisInProgress) {
+      if (this.analysisCompleted) {
+        onComplete?.();
+      }
       return;
     }
 
-    // Clear previous analysis if any (this also resets analysisCompleted to false)
+    // Clear previous analysis if any (this also resets analysis flags)
     this.clearAnalysis();
+    this.analysisInProgress = true;
 
-    // Clear hint overlays so they don't shake during solution replay
-    this.clearHintOverlays();
+    // Crossfade discovery hints smoothly instead of flashing them off in one frame
+    const hadVisibleHints = this.hintTileContainers.length > 0;
+    this.fadeOutHintOverlays(320);
 
     const path = this.puzzle.solutionPath;
     const s = TILE_SIZE / 32;
@@ -904,9 +949,22 @@ export class GameScene extends Phaser.Scene {
     const ghostStartY = this.offsetY + path[0].y * TILE_SIZE + TILE_SIZE / 2 - this.tileFaceLift;
 
     const ghost = this.add.container(ghostStartX, ghostStartY);
-    ghost.setAlpha(0.6);
+    ghost.setAlpha(hadVisibleHints ? 0 : 0.6);
     ghost.setDepth(15); // Above hint tiles, below UI
     this.analysisObjects.push(ghost);
+
+    if (hadVisibleHints) {
+      const ghostFadeTween = this.tweens.add({
+        targets: ghost,
+        alpha: 0.6,
+        duration: 220,
+        ease: 'Quad.easeOut',
+      });
+      if (this.gameState.isPaused) {
+        ghostFadeTween.pause();
+      }
+      this.analysisTweens.push(ghostFadeTween);
+    }
 
     // Draw ghost body (same as player but tinted)
     const body = this.add.graphics();
@@ -983,6 +1041,9 @@ export class GameScene extends Phaser.Scene {
         duration: 200,
         ease: 'Quad.easeOut',
       });
+      if (this.gameState.isPaused) {
+        tween.pause();
+      }
       this.analysisTweens.push(tween);
     };
 
@@ -1052,9 +1113,6 @@ export class GameScene extends Phaser.Scene {
       });
     };
 
-    // Reveal start tile immediately
-    revealTile(path[0], 0);
-
     // Chain ghost movements using tween callbacks instead of pre-scheduled timers
     // This ensures each animation waits for the previous one to complete
     const animateStep = (stepIndex: number) => {
@@ -1070,12 +1128,14 @@ export class GameScene extends Phaser.Scene {
           this.analysisTweens.push(fadeOutTween);
           this.drawUserAttemptPaths();
           // Mark analysis as completed so it won't replay
+          this.analysisInProgress = false;
           this.analysisCompleted = true;
           // Emit event so UI can show replay button
           emitGameEvent('analysisComplete', {});
           // Notify when analysis is fully complete (after attempt paths fade in)
           if (onComplete) {
-            this.time.delayedCall(400, onComplete);
+            const completeTimer = this.time.delayedCall(400, onComplete);
+            this.analysisTimers.push(completeTimer);
           }
         });
         this.analysisTimers.push(timer);
@@ -1122,8 +1182,20 @@ export class GameScene extends Phaser.Scene {
       this.analysisTimers.push(ghostStartTimer);
     };
 
-    // Start the animation chain from step 1 (step 0 is the start tile, already revealed)
-    animateStep(1);
+    if (hadVisibleHints) {
+      const startRevealTimer = this.time.delayedCall(120, () => {
+        revealTile(path[0], 0);
+      });
+      const startStepTimer = this.time.delayedCall(180, () => {
+        animateStep(1);
+      });
+      this.analysisTimers.push(startRevealTimer, startStepTimer);
+    } else {
+      // Reveal start tile immediately
+      revealTile(path[0], 0);
+      // Start the animation chain from step 1 (step 0 is the start tile, already revealed)
+      animateStep(1);
+    }
   }
 
   // Draw a tile for analysis overlay (similar to hint tiles but no shake)
@@ -1133,9 +1205,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   // Draw dead character markers at failure points with attempt numbers
-  private drawUserAttemptPaths() {
-    if (this.gameState.attempts.length === 0) return;
+  private drawUserAttemptPaths(onComplete?: () => void) {
+    if (this.gameState.attempts.length === 0) {
+      onComplete?.();
+      return;
+    }
 
+    let markerCount = 0;
     const s = TILE_SIZE / 32;
     const shape = this.resolveCharacterShape();
     const { face, edge } = this.resolvePlayerColors();
@@ -1160,9 +1236,10 @@ export class GameScene extends Phaser.Scene {
 
       // Create container for the failure marker
       const container = this.add.container(fx, fy);
-      container.setDepth(6);
+      container.setDepth(22);
       container.setAlpha(0);
       this.analysisObjects.push(container);
+      markerCount++;
 
       // Draw character body (same cosmetics as player, but with X eyes)
       const body = this.add.graphics();
@@ -1234,6 +1311,15 @@ export class GameScene extends Phaser.Scene {
       });
       this.analysisTweens.push(fadeInTween);
     });
+
+    if (markerCount === 0) {
+      onComplete?.();
+      return;
+    }
+    if (onComplete) {
+      const doneTimer = this.time.delayedCall(420, onComplete);
+      this.analysisTimers.push(doneTimer);
+    }
   }
 
   private findDeviationIndex(path: Position[], solution: Position[]): number {
@@ -1271,6 +1357,17 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    // Open Trail: no move limit, no lives, no wrong-route failure.
+    // The move has already been counted above; just animate and continue.
+    if (this.gameMode === 'trail') {
+      emitGameEvent('stateUpdate', { ...this.gameState });
+      this.animatePath(path, () => {
+        this.isAnimating = false;
+        onComplete();
+      });
+      return;
+    }
+
     // Check if life lost
     if (this.gameState.currentAttemptMoves >= this.getAttemptMoveLimit()) {
       // Life lost!
@@ -1290,9 +1387,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   private getAttemptMoveLimit(): number {
-    if (this.puzzle.variant === 'adventure' && Number.isFinite(this.puzzle.moveLimit)) {
-      return Math.max(this.puzzle.optimalMoves, Math.floor(this.puzzle.moveLimit as number));
-    }
     return this.puzzle.optimalMoves;
   }
 
@@ -1442,11 +1536,8 @@ export class GameScene extends Phaser.Scene {
     // Hide player
     this.player.setVisible(false);
 
-    // Daily/archive keep their post-game route analysis. Adventure presents
-    // its own result sheet and should not animate beneath it.
-    if (this.puzzle.variant !== 'adventure') {
-      this.drawEndGameAnalysis();
-    }
+    // Daily/archive keep their post-game route analysis.
+    this.drawEndGameAnalysis();
 
     // Goal burst effect
     const particles = this.add.particles(this.goalSprite.x, this.goalSprite.y, undefined, {
@@ -1468,14 +1559,29 @@ export class GameScene extends Phaser.Scene {
     emitGameEvent('stateUpdate', { ...this.gameState });
 
     // Emit win event
+    const winElapsedMs = Math.max(
+      0,
+      ((this.gameState.endTime ?? this.gameState.startTime) - this.gameState.startTime)
+    );
     emitGameEvent('gameComplete', {
       moveCount: this.gameState.moveCount,
-      timeMs: ((this.gameState.endTime ?? this.gameState.startTime) - this.gameState.startTime) + this.gameState.penaltyTimeMs,
+      timeMs: winElapsedMs + this.gameState.penaltyTimeMs,
+      activeTimeMs: winElapsedMs,
       optimalMoves: this.puzzle.optimalMoves,
       failed: false,
       attempts: this.gameState.attempts,
       solutionPath: this.puzzle.solutionPath,
+      mode: this.gameMode,
     });
+  }
+
+  public showDeadFigures(attempts: GameState['attempts'], onComplete?: () => void) {
+    this.gameState.attempts = attempts || [];
+    this.gameState.isComplete = true;
+    this.player.setVisible(false);
+    this.clearAnalysis();
+    this.fadeOutHintOverlays(260);
+    this.drawUserAttemptPaths(onComplete);
   }
 
   // Public method to show analysis (for revisit)
@@ -1537,6 +1643,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   public setHintsEnabled(enabled: boolean) {
+    // Hints are disabled in Open Trail v1.
+    if (this.gameMode === 'trail') {
+      if (this.hintsEnabled) {
+        this.hintsEnabled = false;
+        if (this.tileGraphics) this.clearHintOverlays();
+      }
+      return;
+    }
     if (this.hintsEnabled === enabled) return;
     this.hintsEnabled = enabled;
 
@@ -1555,8 +1669,7 @@ export class GameScene extends Phaser.Scene {
 
   // Set maximum lives (for dev tools, 3-5)
   public setMaxLives(count: number) {
-    const minimum = this.puzzle.variant === 'adventure' ? 1 : 3;
-    const clamped = Math.max(minimum, Math.min(5, count));
+    const clamped = Math.max(3, Math.min(5, count));
     if (this.maxLives === clamped) return;
     this.maxLives = clamped;
     // Update current lives to match new max if game hasn't started
@@ -1570,9 +1683,31 @@ export class GameScene extends Phaser.Scene {
     return this.maxLives;
   }
 
+  /**
+   * Switch between Classic and Open Trail on the same board without remounting Phaser.
+   * Only called from the start screen (no active run). Resets the board fresh.
+   */
+  public setGameMode(mode: GameMode) {
+    const next: GameMode = mode === 'trail' ? 'trail' : 'classic';
+    if (this.gameMode === next) return;
+    this.gameMode = next;
+    this.hintsEnabled = next === 'trail' ? false : HINTS_ENABLED;
+    this.restart();
+    if (next === 'trail') {
+      // Ensure any previously drawn classic hint overlays are cleared.
+      this.clearHintOverlays();
+    }
+  }
+
   // Public method to restart the puzzle
   public restart() {
+    if (this.gameOverFlashTween) {
+      this.gameOverFlashTween.stop();
+      this.gameOverFlashTween = null;
+    }
+    this.flashOverlay?.setAlpha(0);
     this.clearAnalysis();
+    this.clearHintOverlays();
     this.isPlaying = false;
     this.gameState = {
       playerPos: { ...this.puzzle.start },
@@ -1646,6 +1781,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private recordHintProgress(fromPos: Position, toPos: Position) {
+    if (this.gameMode === 'trail') return;
     if (!this.solutionIndexByKey || !this.solutionNextByKey) return;
     if (this.gameState.isComplete) return;
 
@@ -1728,7 +1864,48 @@ export class GameScene extends Phaser.Scene {
     // Hints only appear after losing a life, which calls redrawHintOverlays()
   }
 
+  private clearFadingHintOverlays() {
+    this.hintFadeTweens.forEach(t => t.stop());
+    this.hintFadeTweens = [];
+    this.fadingHintContainers.forEach(c => {
+      if (c.scene) c.destroy();
+    });
+    this.fadingHintContainers = [];
+  }
+
+  private fadeOutHintOverlays(duration = 320) {
+    this.clearFadingHintOverlays();
+
+    this.hintTileTweens.forEach(t => t.stop());
+    this.hintTileTweens = [];
+
+    if (this.hintTileContainers.length === 0) return;
+
+    const containers = this.hintTileContainers;
+    this.hintTileContainers = [];
+    this.fadingHintContainers = containers;
+
+    const fadeTween = this.tweens.add({
+      targets: containers,
+      alpha: 0,
+      duration,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        containers.forEach(c => {
+          if (c.scene) c.destroy();
+        });
+        this.fadingHintContainers = this.fadingHintContainers.filter(c => !containers.includes(c));
+        this.hintFadeTweens = this.hintFadeTweens.filter(t => t !== fadeTween);
+      },
+    });
+    if (this.gameState.isPaused) {
+      fadeTween.pause();
+    }
+    this.hintFadeTweens.push(fadeTween);
+  }
+
   private clearHintOverlays() {
+    this.clearFadingHintOverlays();
     this.hintTileTweens.forEach(t => t.stop());
     this.hintTileTweens = [];
     this.hintTileContainers.forEach(c => c.destroy());
@@ -1737,11 +1914,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   private redrawHintOverlays() {
+    // Hints are disabled in Open Trail v1.
+    if (this.gameMode === 'trail') {
+      this.clearHintOverlays();
+      return;
+    }
     // Clean up previous hint tile containers and tweens
-    this.hintTileTweens.forEach(t => t.stop());
-    this.hintTileTweens = [];
-    this.hintTileContainers.forEach(c => c.destroy());
-    this.hintTileContainers = [];
+    this.clearHintOverlays();
 
     if (!this.hintsEnabled) {
       this.clearHintOverlays();
@@ -2084,7 +2263,7 @@ export class GameScene extends Phaser.Scene {
     this.unlockedThisLifeEdges = new Set(state.unlockedThisLifeEdges ?? []);
     this.sequentialRevealIndex = state.sequentialRevealIndex ?? 0;
     // Redraw hint overlays if any hints were restored
-    if (this.hintsEnabled && (state.unlockedHintTiles?.length || state.unlockedHintEdges?.length)) {
+    if (this.hintsEnabled && this.gameMode !== 'trail' && (state.unlockedHintTiles?.length || state.unlockedHintEdges?.length)) {
       this.redrawHintOverlays();
     }
 
@@ -2102,6 +2281,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private clearAnalysis() {
+    this.clearFadingHintOverlays();
+
     // Cancel all scheduled timers (delayedCalls) for analysis animations
     this.analysisTimers.forEach(timer => timer.destroy());
     this.analysisTimers = [];
@@ -2114,7 +2295,8 @@ export class GameScene extends Phaser.Scene {
     this.analysisObjects.forEach(obj => obj.destroy());
     this.analysisObjects = [];
 
-    // Reset completed flag so interrupted animations can be replayed
+    // Reset flags so interrupted animations can be replayed
+    this.analysisInProgress = false;
     this.analysisCompleted = false;
   }
 }

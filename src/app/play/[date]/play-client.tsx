@@ -15,7 +15,7 @@ import { api } from '@/lib/api';
 import { cachedApi, prefetchAccount, prefetchLeaderboard, readCachedMe } from '@/lib/api/cached';
 import { getPlayerStats, getStorageScope, setStorageScope } from '@/utils/storage';
 import { useGlobalSwipeMoves } from '@/game/useGlobalSwipeMoves';
-import { DEFAULT_LIVES } from '@/constants/game';
+import type { TrailResult } from '@/game/types';
 import baseStyles from '@/app/page.module.css';
 import styles from './play-client.module.css';
 
@@ -39,8 +39,8 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   const [puzzleNumber, setPuzzleNumber] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<{ kind: 'invalid' | 'locked' | 'missing' | 'unknown'; message: string } | null>(null);
 
-  const [stats, setStats] = useState(() => getPlayerStats());
-  const [accountMe, setAccountMe] = useState(() => readCachedMe());
+  const [stats, setStats] = useState(() => getPlayerStats(undefined, undefined, 'trail'));
+  const [accountMe, setAccountMe] = useState(() => readCachedMe('trail'));
   const [showShareCard, setShowShareCard] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -48,7 +48,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
-  const [gameResult, setGameResult] = useState<{ moveCount: number; timeMs: number; failed?: boolean; attempts?: any[] } | null>(null);
+  const [trailResult, setTrailResult] = useState<TrailResult | null>(null);
   const [isGameReady, setIsGameReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [showInlineResult, setShowInlineResult] = useState(false);
@@ -57,6 +57,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   const [initialStats, setInitialStats] = useState<{
     lives?: number;
     currentAttemptMoves?: number;
+    moveCount?: number;
     elapsedTimeMs?: number;
     penaltyTimeMs?: number;
   } | null>(null);
@@ -76,21 +77,21 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   useEffect(() => {
     let cancelled = false;
     cachedApi
-      .me()
+      .me('trail')
       .then((me) => {
         setAccountMe(me ?? null);
         const scope = me?.mode === 'user' && me.userId ? `user:${me.userId}` : 'guest';
         setStorageScope(scope);
         if (!cancelled) {
-          setStats(getPlayerStats(scope));
+          setStats(getPlayerStats(scope, undefined, 'trail'));
         }
       })
       .catch(() => {
-        setAccountMe(readCachedMe());
+        setAccountMe(readCachedMe('trail'));
         const fallbackScope = getStorageScope();
         setStorageScope(fallbackScope);
         if (!cancelled) {
-          setStats(getPlayerStats(fallbackScope));
+          setStats(getPlayerStats(fallbackScope, undefined, 'trail'));
         }
       });
     return () => {
@@ -101,7 +102,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   useEffect(() => {
     const todayNy = getNewYorkDateString();
     const runPrefetch = () => {
-      prefetchAccount();
+      prefetchAccount('trail');
       prefetchLeaderboard(todayNy, 200);
     };
 
@@ -149,7 +150,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
     setLoadError(null);
     setPuzzle(null);
     setPuzzleNumber(null);
-    setGameResult(null);
+    setTrailResult(null);
     setShowShareCard(false);
     setShowInlineResult(false);
     setIsPlaying(false);
@@ -181,19 +182,40 @@ export default function ArchivePlayClient({ date }: { date: string }) {
 
   useEffect(() => {
     const unsubscribeComplete = onGameEvent('gameComplete', (data) => {
-      const result = data as { moveCount: number; timeMs: number; optimalMoves: number; failed?: boolean; attempts?: any[] };
-      setGameResult(result);
+      const result = data as { moveCount: number; timeMs: number; activeTimeMs?: number; optimalMoves: number; failed?: boolean; attempts?: any[] };
+      if (!safeDate) return;
+      const par = typeof result.optimalMoves === 'number' && result.optimalMoves > 0
+        ? Math.round(result.optimalMoves)
+        : (puzzle?.optimalMoves ?? 10);
+      const moveCount = Math.max(1, Math.round(result.moveCount ?? 0));
+      const activeTimeMs = Math.max(
+        0,
+        Math.round(
+          typeof result.activeTimeMs === 'number' && Number.isFinite(result.activeTimeMs)
+            ? result.activeTimeMs
+            : (result.timeMs ?? 0)
+        )
+      );
+      const nextResult: TrailResult = {
+        date: safeDate,
+        completed: true,
+        activeTimeMs,
+        moveCount,
+        par,
+        puzzleNumber: puzzleNumber ?? 0,
+        cleanPar: moveCount === par,
+        seed: safeDate,
+      };
+      setTrailResult(nextResult);
       setShowShareCard(true);
       setIsPlaying(false);
       // Notify LeaderboardView to refresh with latest data
       emitGameEvent('leaderboardRefresh', {});
 
-      const failedAttempts = result.attempts?.length ?? 0;
-      const livesRemaining = result.failed ? 0 : DEFAULT_LIVES - failedAttempts;
       setInitialStats({
-        lives: livesRemaining,
-        currentAttemptMoves: result.optimalMoves,
-        elapsedTimeMs: result.timeMs,
+        moveCount,
+        currentAttemptMoves: moveCount,
+        elapsedTimeMs: 0,
         penaltyTimeMs: 0,
       });
     });
@@ -206,7 +228,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
       unsubscribeComplete();
       unsubscribeOpenAccount();
     };
-  }, []);
+  }, [puzzle?.optimalMoves, puzzleNumber, safeDate]);
 
   const puzzleWidth = puzzle?.width ?? 10;
   const puzzleHeight = puzzle?.height ?? 10;
@@ -292,18 +314,15 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   const handleRestart = useCallback(() => {
     setIsPlaying(false);
     gameControlsRef.current?.restart();
-    setGameResult(null);
+    setTrailResult(null);
     setShowShareCard(false);
     setShowInlineResult(false);
     setInitialStats(null);
   }, []);
 
   const showAnalysis = useCallback(() => {
-    const attempts = gameResult?.attempts;
-    if (attempts && gameControlsRef.current) {
-      gameControlsRef.current.showAnalysis(attempts);
-    }
-  }, [gameResult?.attempts]);
+    gameControlsRef.current?.showAnalysis([]);
+  }, []);
 
   const handleViewResult = useCallback(() => {
     showAnalysis();
@@ -325,7 +344,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
     showAnalysis();
   }, [showAnalysis]);
 
-  const isPostGame = !isPlaying && !!gameResult;
+  const isPostGame = !isPlaying && !!trailResult;
   const shouldBlur = showShareCard || (!isPlaying && isGameReady && !showInlineResult);
   const useLightBlur =
     showMenu &&
@@ -338,7 +357,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   const showResultsButton = showInlineResult;
 
   const handleOpenStats = useCallback(() => {
-    setStats(getPlayerStats());
+    setStats(getPlayerStats(undefined, undefined, 'trail'));
     setShowStats(true);
   }, []);
 
@@ -392,8 +411,8 @@ export default function ArchivePlayClient({ date }: { date: string }) {
             )}
           </div>
         </div>
-        {showHelp && <HelpModal onClose={() => setShowHelp(false)} hintsEnabled={true} />}
-        {showStats && <StatsModal stats={stats} onClose={() => setShowStats(false)} />}
+        {showHelp && <HelpModal onClose={() => setShowHelp(false)} hintsEnabled={false} />}
+        {showStats && <StatsModal stats={stats} mode="trail" onClose={() => setShowStats(false)} />}
       </main>
     );
   }
@@ -447,8 +466,10 @@ export default function ArchivePlayClient({ date }: { date: string }) {
             puzzleNumber={puzzleNumber}
             puzzleLabel={puzzleLabel}
             optimalMoves={puzzle.optimalMoves}
+            mode="trail"
             variant="header"
             hidePuzzleNumber={true}
+            hintsEnabled={false}
             initialState={initialStats ?? undefined}
             frozen={isPostGame}
           />
@@ -464,6 +485,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
             >
               <PhaserGame
                 puzzle={puzzle}
+                mode="trail"
                 viewportWidth={baseWidth}
                 viewportHeight={baseHeight}
                 onReady={handleGameReady}
@@ -553,7 +575,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
             variant="overlay"
             onClose={() => setShowHallOfFame(false)}
           >
-            <HallOfFameView initialDate={safeDate} />
+            <HallOfFameView initialDate={safeDate} mode="trail" />
             <AdSlot placement="leaderboard" />
           </OverlayShell>
         )}
@@ -565,19 +587,19 @@ export default function ArchivePlayClient({ date }: { date: string }) {
             variant="overlay"
             onClose={() => setShowAccount(false)}
           >
-            <AccountView />
+            <AccountView mode="trail" />
             <AdSlot placement="account" />
           </OverlayShell>
         )}
 
-        {showShareCard && gameResult && (
+        {showShareCard && trailResult && (
           <ShareCard
             puzzleNumber={puzzleNumber}
             puzzleLabel={puzzleLabel}
-            timeMs={gameResult.timeMs}
-            optimalMoves={puzzle.optimalMoves}
-            failed={gameResult.failed}
-            attempts={gameResult.attempts}
+            mode="trail"
+            trailResult={trailResult}
+            timeMs={trailResult.activeTimeMs}
+            optimalMoves={trailResult.par}
             mapType={puzzle.mapType}
             secondaryActionLabel="Back to Archive"
             onSecondaryAction={onBackToArchive}
@@ -586,8 +608,8 @@ export default function ArchivePlayClient({ date }: { date: string }) {
           />
         )}
 
-        {showStats && <StatsModal stats={stats} onClose={() => setShowStats(false)} />}
-        {showHelp && <HelpModal onClose={() => setShowHelp(false)} hintsEnabled={true} />}
+        {showStats && <StatsModal stats={stats} mode="trail" onClose={() => setShowStats(false)} />}
+        {showHelp && <HelpModal onClose={() => setShowHelp(false)} hintsEnabled={false} />}
       </main>
     </ErrorBoundary>
   );

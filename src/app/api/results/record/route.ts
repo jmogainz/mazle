@@ -2,16 +2,32 @@ import { NextResponse } from 'next/server';
 import { resolveMeIdentity } from '@/lib/server/identity';
 import { setGuestIdCookie } from '@/lib/server/cookies';
 import { jsonError, readJsonBody } from '@/lib/server/responses';
-import { isRecentNyDate, isTodayOrYesterdayNyDate, recordDailyResult, recordGuestDailyResult, recordRecentResult } from '@/lib/server/account';
+import {
+  isRecentNyDate,
+  isResultMode,
+  isTodayOrYesterdayNyDate,
+  parseTrailResultPayload,
+  recordDailyResult,
+  recordGuestDailyResult,
+  recordRecentResult,
+  type ResultMode,
+} from '@/lib/server/account';
 import { recordAnalyticsFinish } from '@/lib/server/analytics';
+import { getExpectedParForDate } from '@/lib/server/puzzles';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 type Body = {
   date: string;
+  mode?: unknown;
   completed: boolean;
   timeMs?: number;
+  activeTimeMs?: number;
+  moveCount?: number;
+  par?: number;
+  optimalMoves?: number;
+  cleanPar?: boolean;
   attemptsUsed?: number;
   attemptScores?: number[];
   attempts?: unknown;
@@ -31,7 +47,7 @@ type AttemptPayload = {
   path?: Array<{ x: number; y: number }>;
 };
 
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 5;
 const MAX_PATH = 512;
 
 function coerceNumber(value: unknown): number | null {
@@ -110,6 +126,11 @@ export async function POST(request: Request) {
     return jsonError(400, 'INVALID_REQUEST', 'Invalid JSON body.');
   }
 
+  if (body.mode !== undefined && body.mode !== null && !isResultMode(body.mode)) {
+    return jsonError(400, 'INVALID_MODE', 'Invalid mode.');
+  }
+  const mode: ResultMode = isResultMode(body.mode) ? body.mode : 'classic';
+
   if (!isValidNyDateString(body.date)) {
     return jsonError(400, 'INVALID_DATE', 'Invalid date.');
   }
@@ -128,45 +149,108 @@ export async function POST(request: Request) {
     return jsonError(401, 'AUTH_REQUIRED', 'Sign in to record recent puzzles.');
   }
 
-  const completed = body.completed;
-  const timeMs =
-    typeof body.timeMs === 'number' && Number.isFinite(body.timeMs) && body.timeMs > 0
-      ? Math.round(body.timeMs)
-      : null;
-  const attemptsUsed =
-    typeof body.attemptsUsed === 'number' && Number.isFinite(body.attemptsUsed) && body.attemptsUsed >= 1 && body.attemptsUsed <= 5
-      ? Math.round(body.attemptsUsed)
-      : null;
-  const attempts = coerceAttempts(body.attempts);
-  const attemptScoresFromAttempts = attempts ? attempts.map(resolveAttemptScore) : null;
-  const attemptScores = Array.isArray(body.attemptScores)
-    ? body.attemptScores
-        .map((score) => (typeof score === 'number' && Number.isFinite(score) ? Math.max(0, Math.round(score)) : null))
-        .filter((score): score is number => score != null)
-    : attemptScoresFromAttempts;
+  let completed = body.completed;
+  let timeMs: number | null;
+  let moveCount: number | null = null;
+  let par: number | null = null;
+  let attemptsUsed: number | null = null;
+  let attemptScores: number[] | null = null;
+  let attempts: AttemptPayload[] | null = null;
 
-  if (completed && timeMs == null) {
-    return jsonError(400, 'INVALID_TIME', 'timeMs is required for completed results.');
-  }
-  if (completed && attemptsUsed == null) {
-    return jsonError(400, 'INVALID_ATTEMPTS', 'attemptsUsed must be 1..5 for completed results.');
-  }
-  if (!completed && body.attemptsUsed != null && attemptsUsed == null) {
-    return jsonError(400, 'INVALID_ATTEMPTS', 'attemptsUsed must be 1..5 when provided.');
+  if (mode === 'trail') {
+    const parsed = parseTrailResultPayload(body);
+    if (!parsed.ok) {
+      return jsonError(400, parsed.code, parsed.message);
+    }
+    const expectedPar = await getExpectedParForDate(body.date);
+    if (expectedPar == null) {
+      return jsonError(503, 'RESULT_UNVERIFIED', 'Could not verify result.');
+    }
+    if (parsed.par !== expectedPar) {
+      return jsonError(400, 'INVALID_PAR', 'par must match the puzzle.');
+    }
+    completed = true;
+    timeMs = parsed.timeMs;
+    moveCount = parsed.moveCount;
+    par = parsed.par;
+    attemptsUsed = null;
+    attemptScores = null;
+    attempts = null;
+  } else {
+    timeMs =
+      typeof body.timeMs === 'number' && Number.isFinite(body.timeMs) && body.timeMs > 0
+        ? Math.round(body.timeMs)
+        : null;
+    attemptsUsed =
+      typeof body.attemptsUsed === 'number' && Number.isFinite(body.attemptsUsed) && body.attemptsUsed >= 1 && body.attemptsUsed <= 5
+        ? Math.round(body.attemptsUsed)
+        : null;
+    attempts = coerceAttempts(body.attempts);
+    const attemptScoresFromAttempts = attempts ? attempts.map(resolveAttemptScore) : null;
+    attemptScores = Array.isArray(body.attemptScores)
+      ? body.attemptScores
+          .map((score) => (typeof score === 'number' && Number.isFinite(score) ? Math.max(0, Math.round(score)) : null))
+          .filter((score): score is number => score != null)
+      : attemptScoresFromAttempts;
+
+    if (completed && timeMs == null) {
+      return jsonError(400, 'INVALID_TIME', 'timeMs is required for completed results.');
+    }
+    if (completed && attemptsUsed == null) {
+      return jsonError(400, 'INVALID_ATTEMPTS', 'attemptsUsed must be 1..5 for completed results.');
+    }
+    if (!completed && body.attemptsUsed != null && attemptsUsed == null) {
+      return jsonError(400, 'INVALID_ATTEMPTS', 'attemptsUsed must be 1..5 when provided.');
+    }
   }
 
   try {
     const recorded = me.userId
       ? (wantsRecent && !isDailyDate
-        ? await recordRecentResult(me.userId, { date: body.date, completed, timeMs, attemptsUsed, attemptScores, attempts })
-        : await recordDailyResult(me.userId, { date: body.date, completed, timeMs, attemptsUsed, attemptScores, attempts }))
-      : await recordGuestDailyResult(me.guestId, { date: body.date, completed, timeMs, attemptsUsed, attemptScores, attempts });
+        ? await recordRecentResult(me.userId, {
+            date: body.date,
+            mode,
+            completed,
+            timeMs,
+            moveCount,
+            par,
+            attemptsUsed,
+            attemptScores,
+            attempts,
+          })
+        : await recordDailyResult(me.userId, {
+            date: body.date,
+            mode,
+            completed,
+            timeMs,
+            moveCount,
+            par,
+            attemptsUsed,
+            attemptScores,
+            attempts,
+          }))
+      : await recordGuestDailyResult(me.guestId, {
+          date: body.date,
+          mode,
+          completed,
+          timeMs,
+          moveCount,
+          par,
+          attemptsUsed,
+          attemptScores,
+          attempts,
+        });
 
     // Best-effort analytics: should never block gameplay or recording.
+    // Use the persisted/returned result so duplicate/immutable trails cannot skew analytics.
     if (!wantsRecent || isDailyDate) {
       recordAnalyticsFinish(
-        { date: body.date, playerId: me.guestId, userId: me.userId },
-        { completed, timeMs, attemptsUsed }
+        { date: body.date, playerId: me.guestId, userId: me.userId, mode },
+        {
+          completed: recorded.result.completed,
+          timeMs: recorded.result.timeMs,
+          attemptsUsed: recorded.result.attemptsUsed,
+        }
       ).catch(() => null);
     }
 
@@ -183,10 +267,24 @@ export async function POST(request: Request) {
     }
     return res;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to record result';
+    const message = err instanceof Error ? err.message : '';
+    const validationCodes: Record<string, string> = {
+      INVALID_COMPLETED: 'completed must be true for this result.',
+      INVALID_TIME: 'timeMs must be a valid duration.',
+      INVALID_MOVES: 'moveCount must be an integer between 1 and 100000.',
+      INVALID_PAR: 'par must match the puzzle.',
+      IMPLAUSIBLE_RESULT: 'Move count cannot be below par.',
+    };
     if (message === 'DATE_NOT_ALLOWED') {
       return jsonError(400, 'DATE_NOT_ALLOWED', 'Only today or yesterday can be recorded.');
     }
-    return jsonError(500, 'RECORD_FAILED', message);
+    if (message in validationCodes) {
+      return jsonError(400, message, validationCodes[message]!);
+    }
+    if (message === 'PAR_UNAVAILABLE') {
+      return jsonError(503, 'RESULT_UNVERIFIED', 'Could not verify result.');
+    }
+    console.error('[results/record] failed', err);
+    return jsonError(500, 'RECORD_FAILED', 'Failed to record result.');
   }
 }

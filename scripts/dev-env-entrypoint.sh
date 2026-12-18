@@ -1,6 +1,10 @@
 #!/bin/sh
 set -e
 
+if [ -z "${NODE_OPTIONS:-}" ]; then
+  export NODE_OPTIONS="--max-old-space-size=6144"
+fi
+
 # Runtime guard for dev generator URL: only set when an external tunnel is enabled (and not in dev-test).
 if { [ "${ENABLE_NGROK_FOR_DEV}" = "1" ] || [ "${ENABLE_CLOUDFLARED_FOR_DEV}" = "1" ]; } \
   && [ -n "${APP_URL_FROM_ANYWHERE}" ] \

@@ -27,12 +27,12 @@ export async function persistPuzzle(date: string, seed: string, puzzle: PuzzleDa
   );
 }
 
-export async function generatePuzzleFromBackend(seed: string): Promise<PuzzleData> {
+export async function generatePuzzleFromBackend(seed: string, timeoutMs = 120_000): Promise<PuzzleData> {
   const url = `${GENERATOR_URL}/api/generate/${encodeURIComponent(seed)}?parallel=true`;
   const response = await fetch(url, {
     method: 'GET',
     headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     throw new Error(`Generator error: ${response.status} ${response.statusText}`);
@@ -42,4 +42,63 @@ export async function generatePuzzleFromBackend(seed: string): Promise<PuzzleDat
     throw new Error('Generator response missing puzzle');
   }
   return data.puzzle as PuzzleData;
+}
+
+const RESULT_VERIFY_GENERATOR_TIMEOUT_MS = 15_000;
+
+function coerceExpectedPar(value: unknown): number | null {
+  const par = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(par) || !Number.isInteger(par) || par < 1 || par > 100) return null;
+  return par;
+}
+
+/**
+ * Authoritative par (optimalMoves) for a daily puzzle date, used to validate
+ * client-reported trail results. Order: KV cache -> daily_puzzles DB row ->
+ * deterministic generator fetch (short timeout). Returns null if unresolvable
+ * so callers can fail closed.
+ */
+export async function getExpectedParForDate(date: string): Promise<number | null> {
+  // 1) KV puzzle cache
+  try {
+    const puzzle = await getPuzzleFromKv(date);
+    const par = coerceExpectedPar((puzzle as Partial<PuzzleData> | null)?.optimalMoves);
+    if (par != null) return par;
+  } catch {
+    // fall through
+  }
+
+  // 2) Durable daily_puzzles row
+  try {
+    if (env('DB_URL')) {
+      await ensureDbSchema();
+      const pool = getDbPool();
+      const res = await pool.query<{ par: string | null }>(
+        `select puzzle_blob->>'optimalMoves' as par
+         from daily_puzzles
+         where date=$1::date
+         limit 1`,
+        [date]
+      );
+      const par = coerceExpectedPar(res.rows[0]?.par);
+      if (par != null) return par;
+    }
+  } catch {
+    // fall through
+  }
+
+  // 3) Deterministic generator fallback (seed = date)
+  try {
+    const seed = date;
+    const puzzle = await generatePuzzleFromBackend(seed, RESULT_VERIFY_GENERATOR_TIMEOUT_MS);
+    const par = coerceExpectedPar((puzzle as Partial<PuzzleData>).optimalMoves);
+    if (par != null) {
+      persistPuzzle(date, seed, puzzle).catch(() => null);
+      return par;
+    }
+  } catch {
+    // unresolvable
+  }
+
+  return null;
 }

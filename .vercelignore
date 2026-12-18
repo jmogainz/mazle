@@ -34,3 +34,7 @@ data/
 .env
 .env*.local
 .DS_Store
+
+# Local benchmark/worktree artifacts
+.astra
+.astra/

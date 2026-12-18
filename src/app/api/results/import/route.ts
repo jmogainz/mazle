@@ -11,10 +11,16 @@ export const runtime = 'nodejs';
 type Body = {
   history: Array<{
     date: string;
+    mode?: 'classic' | 'trail' | null;
     completed: boolean;
-    timeMs?: number;
-    attemptsUsed?: number;
-    attemptScores?: number[];
+    timeMs?: number | null;
+    activeTimeMs?: number | null;
+    moveCount?: number | null;
+    par?: number | null;
+    optimalMoves?: number | null;
+    cleanPar?: boolean | null;
+    attemptsUsed?: number | null;
+    attemptScores?: number[] | null;
     attempts?: AttemptPayload[] | null;
     isRecent?: boolean | null;
   }>;
@@ -51,8 +57,18 @@ export async function POST(request: Request) {
 
   const normalized = body.history.map((row) => ({
     date: row?.date,
+    mode: row?.mode ?? null,
     completed: !!row?.completed,
     timeMs: typeof row?.timeMs === 'number' && Number.isFinite(row.timeMs) ? Math.round(row.timeMs) : null,
+    activeTimeMs: typeof row?.activeTimeMs === 'number' && Number.isFinite(row.activeTimeMs) ? Math.round(row.activeTimeMs) : null,
+    moveCount: typeof row?.moveCount === 'number' && Number.isFinite(row.moveCount) ? Math.round(row.moveCount) : null,
+    par:
+      typeof row?.par === 'number' && Number.isFinite(row.par)
+        ? Math.round(row.par)
+        : typeof row?.optimalMoves === 'number' && Number.isFinite(row.optimalMoves)
+          ? Math.round(row.optimalMoves)
+          : null,
+    cleanPar: row?.cleanPar ?? null,
     attemptsUsed:
       typeof row?.attemptsUsed === 'number' && Number.isFinite(row.attemptsUsed) ? Math.round(row.attemptsUsed) : null,
     attemptScores: row?.attemptScores,
@@ -92,7 +108,7 @@ export async function POST(request: Request) {
     }
     return res;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to import results';
-    return jsonError(500, 'IMPORT_FAILED', message);
+    console.error('[results/import] failed', err);
+    return jsonError(500, 'IMPORT_FAILED', 'Failed to import results.');
   }
 }

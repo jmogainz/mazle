@@ -10,8 +10,8 @@ export const HINTS_ENABLED = true;
  */
 export type HintMode = 'discovery' | 'sequential';
 
-/** Default hint mode: reveal one more solution step per life lost. */
-export const DEFAULT_HINT_MODE: HintMode = 'sequential';
+/** Default hint mode: discovery — solution tiles/edges the player correctly visits stay revealed. */
+export const DEFAULT_HINT_MODE: HintMode = 'discovery';
 
 // Tile types for the puzzle
 export enum TileType {
@@ -51,14 +51,9 @@ export interface PuzzleData {
   start: Position;
   goal: Position;
   optimalMoves: number;
-  /**
-   * Adventure levels can be completed beyond the optimal route. Daily/archive
-   * puzzles intentionally omit this and retain the exact-optimal cutoff.
-   */
-  moveLimit?: number;
   solutionPath?: Position[];
   mapType?: MapType;
-  variant?: 'daily' | 'archive' | 'adventure';
+  variant?: 'daily' | 'archive';
 
   // Psychology-based difficulty metrics (for dev mode display)
   difficultyScore?: number;           // Overall psychology score
@@ -106,17 +101,50 @@ export interface GameState {
   moveHistory: Position[];
 }
 
+/**
+ * Internal game modes.
+ * - 'classic': legacy rules — 5 lives, exact-route cutoff, 30s penalties, time scored.
+ *   Internal/devboard only; not exposed to production players.
+ * - 'trail': production rules — no lives/timer, unlimited moves with backtracking,
+ *   every accepted move counts, any goal path wins, Par/+k result.
+ */
+export type GameMode = 'trail' | 'classic';
+
+export type TrailLeaderboardRanks = {
+  fastest: number | null;
+  strokes: number | null;
+};
+
+export interface TrailResult {
+  date: string;
+  completed: true;
+  /** Active solve time in ms (excludes pause/menu time and has no failure penalties). */
+  activeTimeMs: number;
+  moveCount: number;
+  par: number;
+  puzzleNumber: number;
+  cleanPar: boolean;
+  /** Daily puzzle seed for future leaderboard submission hooks. */
+  seed?: string;
+  leaderboardRanks?: TrailLeaderboardRanks;
+}
+
 export interface DailyStats {
   date: string;
+  mode?: GameMode;  // Missing on legacy entries => 'classic'
   completed: boolean;
   isRecent?: boolean;
   moveCount: number;
   timeMs: number;
   puzzleNumber: number;
   optimalMoves?: number;  // Optimal path length for this puzzle
+  par?: number;  // Production/trail alias for optimalMoves
+  cleanPar?: boolean;  // Production/trail derived (moveCount === par)
+  seed?: string;
   failed?: boolean;  // Track if player ran out of lives
   attemptsUsed?: number;  // 1-5, how many attempts used (including final)
   leaderboardRank?: number; // 1 = best (only present if submitted)
+  leaderboardRanks?: TrailLeaderboardRanks;
   attempts?: {
     moveCount: number;
     correctMoves?: number;

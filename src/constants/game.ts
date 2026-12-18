@@ -16,7 +16,7 @@ export const GAME_BUFFER_PX = 0;
 export const RECENT_PUZZLE_DAYS = 3;
 
 // Default number of lives
-export const DEFAULT_LIVES = 5;
+export const DEFAULT_LIVES = 3;
 
 // Penalty for losing a life
 export const PENALTY_MS = 30000;

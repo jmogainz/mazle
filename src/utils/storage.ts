@@ -1,12 +1,14 @@
-import { PlayerStats, DailyStats, PuzzleData, TileType, Position } from '@/game/types';
+import { PlayerStats, DailyStats, PuzzleData, TileType, Position, GameMode, TrailResult, TrailLeaderboardRanks } from '@/game/types';
 import { addDays } from '@/lib/date';
 import { getPuzzleNumberFromNyDateString, LAUNCH_DATE_NY } from '@/game/puzzleGenerator';
 import { DEFAULT_LIVES, RECENT_PUZZLE_DAYS } from '@/constants/game';
 
 const STATS_KEY = 'mazle_stats';
 const DAILY_KEY = 'mazle_daily';
+const TRAIL_DAILY_KEY = 'mazle_trail_daily_v1';
 const PUZZLE_CACHE_KEY = 'mazle_puzzle_cache_v1';
 const IN_PROGRESS_KEY = 'mazle_in_progress_v1';
+const TRAIL_IN_PROGRESS_KEY = 'mazle_trail_in_progress_v1';
 const DEV_STATS_SEEDED_KEY = 'mazle_dev_seeded_stats_v1';
 const GUEST_NAME_KEY = 'mazle_guest_display_name_v1';
 const STORAGE_SCOPE_KEY = 'mazle_storage_scope_v1';
@@ -15,6 +17,18 @@ const RECENT_PUZZLES_KEY = 'mazle_recent_puzzles_v1';
 const DEFAULT_SCOPE = 'guest';
 
 export type StorageScope = string;
+
+export function normalizeGameMode(mode: unknown): GameMode {
+  return mode === 'trail' ? 'trail' : 'classic';
+}
+
+function entryMode(entry: { mode?: GameMode } | null | undefined): GameMode {
+  return entry?.mode === 'trail' ? 'trail' : 'classic';
+}
+
+function historyEntryKey(entry: { date: string; mode?: GameMode }): string {
+  return `${entry.date}|${entryMode(entry)}`;
+}
 
 function resolveScope(scope?: StorageScope): StorageScope {
   if (scope && typeof scope === 'string') return scope;
@@ -245,8 +259,7 @@ function seedDevStatsIfNeeded(scope?: StorageScope, provider?: string | null): v
   void provider;
 }
 
-// Get player stats from localStorage
-export function getPlayerStats(scope?: StorageScope, provider?: string | null): PlayerStats {
+function readRawPlayerStats(scope?: StorageScope, provider?: string | null): PlayerStats {
   if (typeof window === 'undefined') return getDefaultStats();
 
   seedDevStatsIfNeeded(scope, provider);
@@ -269,12 +282,16 @@ export function getPlayerStats(scope?: StorageScope, provider?: string | null): 
         if (!raw || typeof raw !== 'object') continue;
         const entry = raw as DailyStats & { attempts?: unknown[] };
         const { attempts, ...rest } = entry as any;
-        // Compute attemptsUsed from attempts array if not already set
-        if (rest.attemptsUsed === undefined && Array.isArray(attempts)) {
+        // Compute attemptsUsed from attempts array if not already set (classic legacy only)
+        if (rest.attemptsUsed === undefined && Array.isArray(attempts) && rest.mode !== 'trail') {
           rest.attemptsUsed = Math.min(DEFAULT_LIVES, Math.max(1, attempts.length + 1));
           changed = true;
         }
         if (attempts != null) changed = true;
+        if (rest.mode !== 'classic' && rest.mode !== 'trail') {
+          rest.mode = 'classic';
+          changed = true;
+        }
         sanitizedHistory.push(rest as DailyStats);
       }
 
@@ -291,6 +308,23 @@ export function getPlayerStats(scope?: StorageScope, provider?: string | null): 
   }
 
   return getDefaultStats();
+}
+
+// Get player stats from localStorage, scoped to one internal mode.
+// Legacy entries without a mode tag count as classic.
+export function getPlayerStats(scope?: StorageScope, provider?: string | null, mode: GameMode = 'classic'): PlayerStats {
+  if (typeof window === 'undefined') return getDefaultStats();
+  const raw = readRawPlayerStats(scope, provider);
+  const activeMode = normalizeGameMode(mode);
+  const history = raw.history.filter((entry) => entryMode(entry) === activeMode);
+  return recomputeStatsFromHistory(history);
+}
+
+// Get unfiltered stats (all modes) for cross-mode adoption/merge operations.
+export function getAllPlayerStats(scope?: StorageScope, provider?: string | null): PlayerStats {
+  if (typeof window === 'undefined') return getDefaultStats();
+  const raw = readRawPlayerStats(scope, provider);
+  return recomputeStatsFromHistory(raw.history);
 }
 
 // Save player stats to localStorage
@@ -374,42 +408,249 @@ function recomputeStatsFromHistory(history: DailyStats[]): PlayerStats {
 }
 
 export function mergePlayerStats(primary: PlayerStats, secondary: PlayerStats): PlayerStats {
-  const byDate = new Map<string, DailyStats>();
+  const mergedByKey = new Map<string, DailyStats>();
   for (const entry of secondary.history) {
-    if (entry?.date) byDate.set(entry.date, entry);
+    if (!entry?.date) continue;
+    const tagged: DailyStats = { ...entry, mode: entryMode(entry) };
+    mergedByKey.set(historyEntryKey(tagged), tagged);
   }
   for (const entry of primary.history) {
-    if (entry?.date) byDate.set(entry.date, entry);
+    if (!entry?.date) continue;
+    const tagged: DailyStats = { ...entry, mode: entryMode(entry) };
+    mergedByKey.set(historyEntryKey(tagged), tagged);
   }
-  let merged = Array.from(byDate.values());
+  let merged = Array.from(mergedByKey.values()).sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return entryMode(a) < entryMode(b) ? -1 : entryMode(a) > entryMode(b) ? 1 : 0;
+  });
   if (merged.length > 2000) {
     merged = merged.slice(-2000);
   }
   return recomputeStatsFromHistory(merged);
 }
 
-export function setTodaysResultForDev(result: DailyStats | null, scope?: StorageScope): void {
-  if (typeof window === 'undefined') return;
-  if (!isUiDevEnv()) return;
-
+function upsertHistoryEntry(entry: DailyStats, scope?: StorageScope): void {
   try {
-    if (result == null) {
-      removeScoped(DAILY_KEY, scope);
-    } else {
-      writeScopedJson(DAILY_KEY, result, scope);
-    }
+    const raw = readRawPlayerStats(scope);
+    const tagged: DailyStats = { ...entry, mode: entryMode(entry) };
+    const key = historyEntryKey(tagged);
+    let history = raw.history.filter((h) => historyEntryKey(h) !== key);
+    history.push(tagged);
+    history.sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return entryMode(a) < entryMode(b) ? -1 : entryMode(a) > entryMode(b) ? 1 : 0;
+    });
+    if (history.length > 2000) history = history.slice(-2000);
+    savePlayerStats(recomputeStatsFromHistory(history), scope);
   } catch {
     // ignore
   }
+}
+
+function normalizeTrailResult(raw: (TrailResult & { timeMs?: number; optimalMoves?: number }) | null): TrailResult | null {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) return null;
+  const rawActiveTime = (raw as any).activeTimeMs ?? (raw as any).timeMs;
+  if (typeof raw.moveCount !== 'number' || !Number.isFinite(raw.moveCount)) return null;
+  const rawPar = (raw as any).par ?? (raw as any).optimalMoves;
+  if (typeof rawPar !== 'number' || !Number.isFinite(rawPar)) return null;
+  if (typeof rawActiveTime !== 'number' || !Number.isFinite(rawActiveTime)) return null;
+  const moveCount = Math.max(1, Math.round(raw.moveCount));
+  const par = Math.max(1, Math.round(rawPar));
+  const activeTimeMs = Math.max(0, Math.round(rawActiveTime));
+  return {
+    ...raw,
+    date: raw.date,
+    activeTimeMs,
+    moveCount,
+    par,
+    puzzleNumber: Number.isFinite(raw.puzzleNumber)
+      ? Math.round(raw.puzzleNumber)
+      : getPuzzleNumberFromNyDateString(raw.date),
+    cleanPar: moveCount === par,
+    completed: true,
+    leaderboardRanks: raw.leaderboardRanks,
+  };
+}
+
+function trailResultToDaily(result: TrailResult): DailyStats {
+  return {
+    date: result.date,
+    mode: 'trail',
+    completed: true,
+    timeMs: result.activeTimeMs,
+    moveCount: result.moveCount,
+    puzzleNumber: result.puzzleNumber,
+    optimalMoves: result.par,
+    par: result.par,
+    cleanPar: result.cleanPar,
+    seed: result.seed,
+    leaderboardRanks: result.leaderboardRanks,
+  };
+}
+
+function dailyToTrailResult(result: DailyStats): TrailResult {
+  const raw = result as DailyStats & { activeTimeMs?: number };
+  const rawTime = raw.activeTimeMs ?? result.timeMs;
+  const activeTimeMs = Math.max(0, Math.round(Number.isFinite(rawTime) ? rawTime : 0));
+  const moveCount = Math.max(1, Math.round(result.moveCount || 0));
+  const rawPar = result.par ?? result.optimalMoves;
+  const par = Math.max(1, Math.round(rawPar && Number.isFinite(rawPar) ? rawPar : 10));
+  return {
+    date: result.date,
+    completed: true,
+    activeTimeMs,
+    moveCount,
+    par,
+    puzzleNumber: Number.isFinite(result.puzzleNumber)
+      ? Math.round(result.puzzleNumber)
+      : getPuzzleNumberFromNyDateString(result.date),
+    cleanPar: moveCount === par,
+    seed: result.seed,
+    leaderboardRanks: result.leaderboardRanks,
+  };
+}
+
+function readTrailResultRaw(scope?: StorageScope): TrailResult | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = readScopedJson<TrailResult & { timeMs?: number }>(TRAIL_DAILY_KEY, scope);
+    return normalizeTrailResult(raw);
+  } catch {
+    return null;
+  }
+}
+
+function readTodayTrailResultRaw(scope?: StorageScope): TrailResult | null {
+  const normalized = readTrailResultRaw(scope);
+  if (!normalized || normalized.date !== getTodayString()) return null;
+  return normalized;
+}
+
+function trailDailyEntryMatches(existing: DailyStats | undefined, canonical: DailyStats): boolean {
+  if (!existing || existing.isRecent) return false;
+  if (existing.date !== canonical.date || existing.completed !== canonical.completed) return false;
+  if (existing.timeMs !== canonical.timeMs || existing.moveCount !== canonical.moveCount) return false;
+  if ((existing.par ?? existing.optimalMoves) !== canonical.par) return false;
+  if (existing.cleanPar !== canonical.cleanPar) return false;
+  if (existing.puzzleNumber !== canonical.puzzleNumber) return false;
+  const existingRanks = existing.leaderboardRanks;
+  const canonicalRanks = canonical.leaderboardRanks;
+  if ((existingRanks?.fastest ?? null) !== (canonicalRanks?.fastest ?? null)) return false;
+  if ((existingRanks?.strokes ?? null) !== (canonicalRanks?.strokes ?? null)) return false;
+  return true;
+}
+
+/**
+ * Backfill the canonical mode-tagged trail history entry for a valid today
+ * trail lock. Older experimental trail locks (or pre-migration local state)
+ * could exist in `mazle_trail_daily_v1` without a matching `mazle_stats`
+ * history row; reading the lock should heal stats/streak/archive without
+ * changing lock semantics or the HUD. Idempotent: no write when already in sync.
+ */
+function backfillTrailHistoryFromLock(result: TrailResult, scope?: StorageScope): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const canonical = trailResultToDaily(result);
+    const raw = readRawPlayerStats(scope);
+    const key = historyEntryKey(canonical);
+    const existing = raw.history.find((h) => historyEntryKey(h) === key);
+    if (trailDailyEntryMatches(existing, canonical)) return;
+    upsertHistoryEntry(canonical, scope);
+  } catch {
+    // Never let stats backfill break reading a locked daily result.
+  }
+}
+
+function readTodayTrailResultWithBackfill(scope?: StorageScope): TrailResult | null {
+  const result = readTodayTrailResultRaw(scope);
+  if (!result) return null;
+  backfillTrailHistoryFromLock(result, scope);
+  return result;
+}
+
+function writeTrailResultRaw(result: TrailResult, scope?: StorageScope): void {
+  const canonical = {
+    ...result,
+    mode: 'trail',
+    timeMs: result.activeTimeMs,
+    optimalMoves: result.par,
+  };
+  writeScopedJson(TRAIL_DAILY_KEY, canonical, scope);
+}
+
+function lockTodayTrailResult(result: TrailResult, scope?: StorageScope): TrailResult {
+  const existing = readTodayTrailResultWithBackfill(scope);
+  if (existing) return existing;
+  const normalized = normalizeTrailResult(result) as TrailResult;
+  writeTrailResultRaw(normalized, scope);
+  upsertHistoryEntry(trailResultToDaily(normalized), scope);
+  return normalized;
+}
+
+export function getTodaysResultForMode(mode: GameMode, scope?: StorageScope): DailyStats | null {
+  if (typeof window === 'undefined') return null;
+  if (normalizeGameMode(mode) === 'trail') {
+    const trail = readTodayTrailResultWithBackfill(scope);
+    return trail ? trailResultToDaily(trail) : null;
+  }
+  try {
+    const daily = readScopedJson<DailyStats>(DAILY_KEY, scope);
+    if (daily && daily.date === getTodayString()) {
+      return { ...daily, mode: 'classic' };
+    }
+  } catch {
+    console.error('Failed to get daily result');
+  }
+  return null;
+}
+
+export function saveTodaysResultForMode(mode: GameMode, result: DailyStats, scope?: StorageScope): DailyStats {
+  if (normalizeGameMode(mode) === 'trail') {
+    const locked = lockTodayTrailResult(dailyToTrailResult(result), scope);
+    return trailResultToDaily(locked);
+  }
+  saveTodaysResult({ ...result, mode: 'classic' }, scope);
+  return getTodaysResultForMode('classic', scope) ?? { ...result, mode: 'classic' };
+}
+
+export function upsertTodaysResultForMode(mode: GameMode, result: DailyStats, scope?: StorageScope): void {
+  if (typeof window === 'undefined') return;
+  const activeMode = normalizeGameMode(mode);
+  try {
+    if (activeMode === 'trail') {
+      const trail = dailyToTrailResult(result);
+      writeTrailResultRaw(trail, scope);
+      upsertHistoryEntry(trailResultToDaily(trail), scope);
+      return;
+    }
+    writeScopedJson(DAILY_KEY, { ...result, mode: 'classic' }, scope);
+    upsertHistoryEntry({ ...result, mode: 'classic' }, scope);
+  } catch {
+    console.error('Failed to upsert daily result');
+  }
+}
+
+export function setTodaysResultForDev(result: DailyStats | null, scope?: StorageScope, mode: GameMode = 'classic'): void {
+  if (typeof window === 'undefined') return;
+  if (!isUiDevEnv()) return;
+  const activeMode = normalizeGameMode(mode);
+  const today = getTodayString();
 
   try {
-    const stats = getPlayerStats(scope);
-    const today = getTodayString();
-
-    const filtered = stats.history.filter((h) => h.date !== today);
-    const nextHistory = result ? [...filtered, result] : filtered;
-    const nextStats = recomputeStatsFromHistory(nextHistory);
-    savePlayerStats(nextStats, scope);
+    if (result == null) {
+      removeScoped(activeMode === 'trail' ? TRAIL_DAILY_KEY : DAILY_KEY, scope);
+      try {
+        const raw = readRawPlayerStats(scope);
+        const filtered = raw.history.filter((h) => !(h.date === today && entryMode(h) === activeMode));
+        savePlayerStats(recomputeStatsFromHistory(filtered), scope);
+      } catch {
+        // ignore
+      }
+    } else {
+      const tagged = { ...result, date: result.date || today, mode: activeMode };
+      upsertTodaysResultForMode(activeMode, tagged, scope);
+    }
   } catch {
     // ignore
   }
@@ -422,80 +663,43 @@ export function setTodaysResultForDev(result: DailyStats | null, scope?: Storage
 }
 
 // Check if player has played today
-export function hasPlayedToday(scope?: StorageScope): boolean {
+export function hasPlayedToday(scope?: StorageScope, mode: GameMode = 'classic'): boolean {
   if (typeof window === 'undefined') return false;
-
   try {
-    const daily = readScopedJson<DailyStats>(DAILY_KEY, scope);
-    if (daily) {
-      return daily.date === getTodayString();
-    }
+    return !!getTodaysResultForMode(mode, scope);
   } catch {
     console.error('Failed to check daily status');
   }
-
   return false;
 }
 
-// Get today's result if already played
-export function getTodaysResult(scope?: StorageScope): DailyStats | null {
-  if (typeof window === 'undefined') return null;
-
-  try {
-    const daily = readScopedJson<DailyStats>(DAILY_KEY, scope);
-    if (daily && daily.date === getTodayString()) {
-      return daily as DailyStats;
-    }
-  } catch {
-    console.error('Failed to get daily result');
-  }
-
-  return null;
+// Get today's result if already played (classic compat default; pass mode for trail)
+export function getTodaysResult(scope?: StorageScope, mode: GameMode = 'classic'): DailyStats | null {
+  return getTodaysResultForMode(mode, scope);
 }
 
-// Save today's result
+// Save today's result (classic compat path)
 export function saveTodaysResult(result: DailyStats, scope?: StorageScope): void {
   if (typeof window === 'undefined') return;
 
   try {
-    writeScopedJson(DAILY_KEY, result, scope);
+    writeScopedJson(DAILY_KEY, { ...result, mode: 'classic' }, scope);
 
-    // Update overall stats
-    const stats = getPlayerStats(scope);
-    const today = getTodayString();
-    const yesterday = addDays(today, -1);
-
-    const alreadyRecorded = stats.history.some((h) => h.date === today);
-    if (alreadyRecorded) {
+    const stats = readRawPlayerStats(scope);
+    const tagged: DailyStats = { ...result, mode: 'classic' };
+    const key = historyEntryKey(tagged);
+    let nextHistory = stats.history.filter((h) => historyEntryKey(h) !== key);
+    if (stats.history.some((h) => historyEntryKey(h) === key)) {
+      // Already recorded for this date/mode: keep lock key update but don't duplicate history.
       return;
     }
-
-    stats.totalGamesPlayed++;
-
-    if (result.completed) {
-      stats.totalGamesWon++;
+    const { attempts, ...rest } = tagged as any;
+    nextHistory.push(rest as DailyStats);
+    nextHistory.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    if (nextHistory.length > 2000) {
+      nextHistory = nextHistory.slice(-2000);
     }
-
-    // Update streak (played days)
-    if (stats.lastPlayedDate === yesterday || stats.lastPlayedDate === today) {
-      if (stats.lastPlayedDate !== today) {
-        stats.currentStreak++;
-      }
-    } else {
-      stats.currentStreak = 1;
-    }
-
-    stats.maxStreak = Math.max(stats.maxStreak, stats.currentStreak);
-
-    stats.lastPlayedDate = today;
-    const { attempts, ...rest } = result as any;
-    stats.history.push(rest as DailyStats);
-
-    if (stats.history.length > 2000) {
-      stats.history = stats.history.slice(-2000);
-    }
-
-    savePlayerStats(stats, scope);
+    savePlayerStats(recomputeStatsFromHistory(nextHistory), scope);
   } catch {
     console.error('Failed to save daily result');
   }
@@ -507,122 +711,166 @@ export function saveHistoricalResult(result: DailyStats, scope?: StorageScope): 
   if (typeof window === 'undefined') return;
 
   try {
-    const stats = getPlayerStats(scope);
-    
-    // Check if already recorded for this date
-    const alreadyRecorded = stats.history.some((h) => h.date === result.date);
-    if (alreadyRecorded) {
-      return;
-    }
-
-    stats.totalGamesPlayed++;
-    if (result.completed) {
-      stats.totalGamesWon++;
-    }
-
-    // Add to history (without attempts to save space)
-    const { attempts, ...rest } = result as any;
-    stats.history.push(rest as DailyStats);
-
-    // Sort history by date to keep it ordered
-    stats.history.sort((a, b) => a.date.localeCompare(b.date));
-
-    if (stats.history.length > 2000) {
-      stats.history = stats.history.slice(-2000);
-    }
-
-    savePlayerStats(stats, scope);
+    const tagged: DailyStats = { ...result, mode: entryMode(result) };
+    const raw = readRawPlayerStats(scope);
+    const key = historyEntryKey(tagged);
+    if (raw.history.some((h) => historyEntryKey(h) === key)) return;
+    const { attempts, ...rest } = tagged as any;
+    let history = [...raw.history.filter((h) => historyEntryKey(h) !== key), rest as DailyStats];
+    history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    if (history.length > 2000) history = history.slice(-2000);
+    savePlayerStats(recomputeStatsFromHistory(history), scope);
   } catch {
     console.error('Failed to save historical result');
   }
 }
 
 export function upsertTodaysResult(result: DailyStats, scope?: StorageScope): void {
-  if (typeof window === 'undefined') return;
-
-  try {
-    writeScopedJson(DAILY_KEY, result, scope);
-
-    const stats = getPlayerStats(scope);
-    const today = getTodayString();
-    const { attempts, ...rest } = result as any;
-    const filtered = stats.history.filter((h) => h.date !== today);
-    let nextHistory = [...filtered, rest as DailyStats];
-    if (nextHistory.length > 2000) {
-      nextHistory = nextHistory.slice(-2000);
-    }
-    const nextStats = recomputeStatsFromHistory(nextHistory);
-    savePlayerStats(nextStats, scope);
-  } catch {
-    console.error('Failed to upsert daily result');
-  }
+  upsertTodaysResultForMode(entryMode(result), result, scope);
 }
 
-export function recordLeaderboardRank(date: string, rank: number, scope?: StorageScope): void {
+export function recordLeaderboardRank(date: string, rank: number, scope?: StorageScope, mode: GameMode = 'classic'): void {
   if (typeof window === 'undefined') return;
   if (!Number.isFinite(rank) || rank < 1) return;
   const normalizedRank = Math.floor(rank);
+  const activeMode = normalizeGameMode(mode);
 
   try {
-    const daily = readScopedJson<DailyStats>(DAILY_KEY, scope);
-    if (daily?.date === date) {
-      const next: DailyStats = { ...daily, leaderboardRank: normalizedRank };
-      writeScopedJson(DAILY_KEY, next, scope);
+    if (activeMode === 'classic') {
+      const daily = readScopedJson<DailyStats>(DAILY_KEY, scope);
+      if (daily?.date === date) {
+        const next: DailyStats = { ...daily, mode: 'classic', leaderboardRank: normalizedRank };
+        writeScopedJson(DAILY_KEY, next, scope);
+      }
     }
   } catch {
     // Ignore localStorage update failures
   }
 
   try {
-    const stats = getPlayerStats(scope);
+    const raw = readRawPlayerStats(scope);
     let changed = false;
-    for (const entry of stats.history) {
-      if (entry.date !== date) continue;
+    for (const entry of raw.history) {
+      if (entry.date !== date || entryMode(entry) !== activeMode) continue;
       if (entry.leaderboardRank !== normalizedRank) {
         entry.leaderboardRank = normalizedRank;
         changed = true;
       }
       break;
     }
-    if (changed) savePlayerStats(stats, scope);
+    if (changed) savePlayerStats(raw, scope);
   } catch {
     // Ignore localStorage update failures
   }
 }
 
+export function recordTrailLeaderboardRanks(
+  date: string,
+  ranks: TrailLeaderboardRanks,
+  scope?: StorageScope
+): void {
+  if (typeof window === 'undefined') return;
+  const normalized: TrailLeaderboardRanks = {
+    fastest: typeof ranks?.fastest === 'number' && Number.isFinite(ranks.fastest) ? Math.floor(ranks.fastest) : null,
+    strokes: typeof ranks?.strokes === 'number' && Number.isFinite(ranks.strokes) ? Math.floor(ranks.strokes) : null,
+  };
+
+  try {
+    const trail = readTrailResultRaw(scope);
+    if (trail && trail.date === date) {
+      writeTrailResultRaw({ ...trail, leaderboardRanks: normalized }, scope);
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const raw = readRawPlayerStats(scope);
+    let changed = false;
+    for (const entry of raw.history) {
+      if (entry.date !== date || entryMode(entry) !== 'trail') continue;
+      entry.leaderboardRanks = normalized;
+      changed = true;
+      break;
+    }
+    if (changed) savePlayerStats(raw, scope);
+  } catch {
+    // ignore
+  }
+}
+
+export function toTrailResult(result: DailyStats): TrailResult {
+  return dailyToTrailResult(result);
+}
+
 export function getGuestHistoryForAccountImport(): Array<{
   date: string;
+  mode: GameMode;
   completed: boolean;
   timeMs: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  optimalMoves?: number | null;
+  cleanPar?: boolean | null;
   attemptsUsed: number | null;
   attemptScores?: number[] | null;
   attempts?: DailyStats['attempts'];
   isRecent?: boolean;
 }> {
-  const stats = getPlayerStats(DEFAULT_SCOPE);
-  const byDate = new Map<string, DailyStats>();
+  const stats = getAllPlayerStats(DEFAULT_SCOPE);
+  const byKey = new Map<string, DailyStats>();
   for (const entry of stats.history) {
     if (!entry?.date || typeof entry.date !== 'string') continue;
-    if (!byDate.has(entry.date)) {
-      byDate.set(entry.date, entry);
-    }
+    const tagged: DailyStats = { ...entry, mode: entryMode(entry) };
+    const key = historyEntryKey(tagged);
+    if (!byKey.has(key)) byKey.set(key, tagged);
   }
 
   const today = getTodayString();
-  const todayResult = getTodaysResult(DEFAULT_SCOPE);
-  if (todayResult && todayResult.date === today) {
-    byDate.set(today, todayResult);
+  const classicToday = getTodaysResultForMode('classic', DEFAULT_SCOPE);
+  if (classicToday && classicToday.date === today) {
+    byKey.set(historyEntryKey(classicToday), classicToday);
+  }
+  const trailToday = getTodaysResultForMode('trail', DEFAULT_SCOPE);
+  if (trailToday && trailToday.date === today) {
+    byKey.set(historyEntryKey(trailToday), trailToday);
   }
 
-  const rows = Array.from(byDate.values());
-  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const rows = Array.from(byKey.values());
+  rows.sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return entryMode(a) < entryMode(b) ? -1 : entryMode(a) > entryMode(b) ? 1 : 0;
+  });
 
   return rows.map((r) => {
-    const completed = !!r.completed;
-    const timeMs = typeof r.timeMs === 'number' && Number.isFinite(r.timeMs) && r.timeMs > 0 ? Math.round(r.timeMs) : null;
+    const mode = entryMode(r);
+    const completed = mode === 'trail' ? true : !!r.completed;
+    const rawTime = typeof r.timeMs === 'number' && Number.isFinite(r.timeMs) ? r.timeMs : null;
+    const timeMs = mode === 'trail'
+      ? (rawTime != null ? Math.max(0, Math.round(rawTime)) : null)
+      : (rawTime != null && rawTime > 0 ? Math.round(rawTime) : null);
+
+    if (mode === 'trail') {
+      const moveCount = typeof r.moveCount === 'number' && Number.isFinite(r.moveCount) ? Math.max(1, Math.round(r.moveCount)) : null;
+      const rawPar = r.par ?? r.optimalMoves;
+      const par = typeof rawPar === 'number' && Number.isFinite(rawPar) ? Math.max(1, Math.round(rawPar)) : null;
+      return {
+        date: r.date,
+        mode: 'trail' as GameMode,
+        completed: true,
+        timeMs,
+        moveCount,
+        par,
+        optimalMoves: par,
+        cleanPar: moveCount != null && par != null ? moveCount === par : (r.cleanPar ?? null),
+        attemptsUsed: null,
+        isRecent: r.isRecent ?? undefined,
+      };
+    }
+
     const rawAttempts = (r as any).attempts as DailyStats['attempts'] | undefined;
     const attemptsUsed = (() => {
-      if (!Array.isArray(rawAttempts)) return null;
+      if (!Array.isArray(rawAttempts)) return typeof r.attemptsUsed === 'number' ? r.attemptsUsed : null;
       const failedAttempts = rawAttempts.length ?? 0;
       return Math.min(DEFAULT_LIVES, Math.max(1, failedAttempts + 1));
     })();
@@ -643,8 +891,13 @@ export function getGuestHistoryForAccountImport(): Array<{
 
     return {
       date: r.date,
+      mode: 'classic' as GameMode,
       completed,
       timeMs,
+      moveCount: typeof r.moveCount === 'number' ? r.moveCount : null,
+      par: r.par ?? r.optimalMoves ?? null,
+      optimalMoves: r.optimalMoves ?? r.par ?? null,
+      cleanPar: null,
       attemptsUsed,
       attemptScores: attemptScores ?? undefined,
       attempts: rawAttempts ?? undefined,
@@ -751,7 +1004,8 @@ export function saveInProgressState(
   seed: string,
   state: Omit<InProgressState, 'date' | 'seed'>,
   scope?: StorageScope,
-  recentDate?: string
+  recentDate?: string,
+  mode: GameMode = 'classic'
 ): void {
   if (typeof window === 'undefined') return;
 
@@ -763,29 +1017,30 @@ export function saveInProgressState(
       seed,
       isRecent,
     };
-    writeScopedJson(IN_PROGRESS_KEY, fullState, scope);
+    writeScopedJson(mode === 'trail' ? TRAIL_IN_PROGRESS_KEY : IN_PROGRESS_KEY, fullState, scope);
   } catch (error) {
     console.error('Failed to save in-progress state', error);
   }
 }
 
 // Get in-progress game state if it matches today's date and seed (or recent puzzle seed)
-export function getInProgressState(seed: string, scope?: StorageScope): InProgressState | null {
+export function getInProgressState(seed: string, scope?: StorageScope, mode: GameMode = 'classic'): InProgressState | null {
   if (typeof window === 'undefined') return null;
+  const key = mode === 'trail' ? TRAIL_IN_PROGRESS_KEY : IN_PROGRESS_KEY;
 
   try {
-    const state = readScopedJson<InProgressState>(IN_PROGRESS_KEY, scope);
+    const state = readScopedJson<InProgressState>(key, scope);
     if (!state) return null;
 
     // For daily puzzles, validate it's for today
     if (!state.isRecent && state.date !== getTodayString()) {
       // Stale daily state, clear it
-      removeScoped(IN_PROGRESS_KEY, scope);
+      removeScoped(key, scope);
       return null;
     }
 
     if (state.isRecent && !isRecentPuzzleDateValid(state.date)) {
-      removeScoped(IN_PROGRESS_KEY, scope);
+      removeScoped(key, scope);
       return null;
     }
 
@@ -793,14 +1048,14 @@ export function getInProgressState(seed: string, scope?: StorageScope): InProgre
     if (state.seed !== seed) {
       // Different puzzle - for daily this means stale, for recent it's just different
       if (!state.isRecent) {
-        removeScoped(IN_PROGRESS_KEY, scope);
+        removeScoped(key, scope);
       }
       return null;
     }
 
     // Basic validation
     if (typeof state.playerPos?.x !== 'number' || typeof state.playerPos?.y !== 'number') {
-      removeScoped(IN_PROGRESS_KEY, scope);
+      removeScoped(key, scope);
       return null;
     }
 
@@ -812,27 +1067,28 @@ export function getInProgressState(seed: string, scope?: StorageScope): InProgre
 }
 
 // Get any in-progress state (for checking on page load which puzzle to restore)
-export function getAnyInProgressState(scope?: StorageScope): InProgressState | null {
+export function getAnyInProgressState(scope?: StorageScope, mode: GameMode = 'classic'): InProgressState | null {
   if (typeof window === 'undefined') return null;
+  const key = mode === 'trail' ? TRAIL_IN_PROGRESS_KEY : IN_PROGRESS_KEY;
 
   try {
-    const state = readScopedJson<InProgressState>(IN_PROGRESS_KEY, scope);
+    const state = readScopedJson<InProgressState>(key, scope);
     if (!state) return null;
 
     // For daily puzzles, validate it's for today
     if (!state.isRecent && state.date !== getTodayString()) {
-      removeScoped(IN_PROGRESS_KEY, scope);
+      removeScoped(key, scope);
       return null;
     }
 
     if (state.isRecent && !isRecentPuzzleDateValid(state.date)) {
-      removeScoped(IN_PROGRESS_KEY, scope);
+      removeScoped(key, scope);
       return null;
     }
 
     // Basic validation
     if (typeof state.playerPos?.x !== 'number' || typeof state.playerPos?.y !== 'number') {
-      removeScoped(IN_PROGRESS_KEY, scope);
+      removeScoped(key, scope);
       return null;
     }
 
@@ -844,12 +1100,56 @@ export function getAnyInProgressState(scope?: StorageScope): InProgressState | n
 }
 
 // Clear in-progress state (called on game complete)
-export function clearInProgressState(scope?: StorageScope): void {
+export function clearInProgressState(scope?: StorageScope, mode: GameMode = 'classic'): void {
   if (typeof window === 'undefined') return;
 
   try {
-    removeScoped(IN_PROGRESS_KEY, scope);
+    removeScoped(mode === 'trail' ? TRAIL_IN_PROGRESS_KEY : IN_PROGRESS_KEY, scope);
   } catch (error) {
     console.error('Failed to clear in-progress state', error);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Trail (production) storage helpers — kept separate from Classic daily results
+// ---------------------------------------------------------------------------
+
+export function getTodaysTrailResult(scope?: StorageScope): TrailResult | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return readTodayTrailResultWithBackfill(scope);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persist today's production result. The first completed run of the day locks
+ * the result locally; later calls return the existing locked result unchanged.
+ * Also upserts the mode-tagged history entry so local stats/streak stay aligned.
+ */
+export function saveTodaysTrailResult(result: TrailResult, scope?: StorageScope): TrailResult {
+  if (typeof window === 'undefined') return result;
+  try {
+    return lockTodayTrailResult(result, scope);
+  } catch {
+    return result;
+  }
+}
+
+export function saveTrailInProgressState(
+  seed: string,
+  state: Omit<InProgressState, 'date' | 'seed'>,
+  scope?: StorageScope,
+  recentDate?: string
+): void {
+  saveInProgressState(seed, state, scope, recentDate, 'trail');
+}
+
+export function getTrailInProgressState(seed: string, scope?: StorageScope): InProgressState | null {
+  return getInProgressState(seed, scope, 'trail');
+}
+
+export function clearTrailInProgressState(scope?: StorageScope): void {
+  clearInProgressState(scope, 'trail');
 }

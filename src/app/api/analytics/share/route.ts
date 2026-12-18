@@ -4,13 +4,14 @@ import { getSessionUserId, GUEST_COOKIE } from '@/lib/server/identity';
 import { setGuestIdCookie } from '@/lib/server/cookies';
 import { jsonError, readJsonBody } from '@/lib/server/responses';
 import { isTodayOrYesterdayNyDate } from '@/lib/server/account';
-import { recordAnalyticsShare } from '@/lib/server/analytics';
+import { recordAnalyticsShare, isAnalyticsMode } from '@/lib/server/analytics';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 type Body = {
   date: string;
+  mode?: unknown;
   kind: 'copy' | 'native';
 };
 
@@ -29,6 +30,10 @@ export async function POST(request: Request) {
   if (!isTodayOrYesterdayNyDate(body.date)) {
     return jsonError(400, 'DATE_NOT_ALLOWED', 'Only today or yesterday can be recorded.');
   }
+  if (body.mode !== undefined && body.mode !== null && !isAnalyticsMode(body.mode)) {
+    return jsonError(400, 'INVALID_MODE', 'Invalid mode.');
+  }
+  const mode = isAnalyticsMode(body.mode) ? body.mode : 'classic';
   if (body.kind !== 'copy' && body.kind !== 'native') {
     return jsonError(400, 'INVALID_KIND', 'kind must be copy|native.');
   }
@@ -41,7 +46,7 @@ export async function POST(request: Request) {
 
   let stored = false;
   try {
-    stored = await recordAnalyticsShare({ date: body.date, playerId, userId }, { kind: body.kind });
+    stored = await recordAnalyticsShare({ date: body.date, playerId, userId, mode }, { kind: body.kind });
   } catch {
     stored = false;
   }

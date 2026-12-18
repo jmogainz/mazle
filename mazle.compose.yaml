@@ -53,11 +53,14 @@ services:
       - APP_NAME=${APP_NAME}
       - UNIQUE_RUNNER_ID=${UNIQUE_RUNNER_ID}
       - UNIQUE_RUN_NUMBER=${UNIQUE_RUN_NUMBER}
+      - NODE_OPTIONS=${FRONTEND_NODE_OPTIONS:---max-old-space-size=6144}
     entrypoint: ["/usr/local/bin/dev-env-entrypoint.sh"]
     # Internal port only, accessed via Nginx
     # ports:
     #   - "127.0.0.1:${APP_HOST_PORT:-8080}:${APP_PORT:-8080}"
     command: ["npm", "run", "dev"]
+    restart: unless-stopped
+    mem_limit: 8g
     volumes:
       - .:/app
       - /app/node_modules

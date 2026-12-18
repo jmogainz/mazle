@@ -4,13 +4,14 @@ import { getSessionUserId, GUEST_COOKIE } from '@/lib/server/identity';
 import { setGuestIdCookie } from '@/lib/server/cookies';
 import { jsonError, readJsonBody } from '@/lib/server/responses';
 import { isTodayOrYesterdayNyDate } from '@/lib/server/account';
-import { recordAnalyticsStart } from '@/lib/server/analytics';
+import { recordAnalyticsStart, isAnalyticsMode } from '@/lib/server/analytics';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 type Body = {
   date: string;
+  mode?: unknown;
 };
 
 function isUuid(value: string): boolean {
@@ -28,6 +29,10 @@ export async function POST(request: Request) {
   if (!isTodayOrYesterdayNyDate(body.date)) {
     return jsonError(400, 'DATE_NOT_ALLOWED', 'Only today or yesterday can be recorded.');
   }
+  if (body.mode !== undefined && body.mode !== null && !isAnalyticsMode(body.mode)) {
+    return jsonError(400, 'INVALID_MODE', 'Invalid mode.');
+  }
+  const mode = isAnalyticsMode(body.mode) ? body.mode : 'classic';
 
   const cookieValue = (request as any).cookies?.get?.(GUEST_COOKIE)?.value as string | undefined;
   const playerId = cookieValue && isUuid(cookieValue) ? cookieValue : crypto.randomUUID();
@@ -37,7 +42,7 @@ export async function POST(request: Request) {
 
   let stored = false;
   try {
-    stored = await recordAnalyticsStart({ date: body.date, playerId, userId });
+    stored = await recordAnalyticsStart({ date: body.date, playerId, userId, mode });
   } catch {
     stored = false;
   }

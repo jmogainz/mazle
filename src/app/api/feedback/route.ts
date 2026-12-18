@@ -18,6 +18,12 @@ const RATE_WINDOW = 60 * 1000; // per minute
 
 function isRateLimited(ip: string): boolean {
     const now = Date.now();
+    if (rateLimitMap.size > 1000) {
+        for (const [key, entry] of rateLimitMap) {
+            if (now > entry.resetTime) rateLimitMap.delete(key);
+        }
+        if (rateLimitMap.size > 5000) rateLimitMap.clear();
+    }
     const entry = rateLimitMap.get(ip);
 
     if (!entry || now > entry.resetTime) {

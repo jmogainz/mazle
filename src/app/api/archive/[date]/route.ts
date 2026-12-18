@@ -62,7 +62,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ dat
     }
     return res;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to load puzzle';
-    return jsonError(500, 'ARCHIVE_PUZZLE_FAILED', message);
+    console.error('[archive/date] failed', err);
+    return jsonError(500, 'ARCHIVE_PUZZLE_FAILED', 'Failed to load puzzle.');
   }
 }

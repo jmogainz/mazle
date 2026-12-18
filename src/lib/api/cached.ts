@@ -1,6 +1,7 @@
 import { api } from './index';
 import { setPrefs } from '@/lib/prefs';
 import { setGuestDisplayName } from '@/utils/storage';
+import type { GameMode } from '@/game/types';
 import type {
   ArchiveDaysResponse,
   HallOfFamePodiumResponse,
@@ -120,18 +121,33 @@ export function invalidateLeaderboardCache(date: string): void {
   }
 }
 
+function meCacheKey(mode: GameMode): string {
+  return `me:${mode}`;
+}
+
+let lastMeMode: GameMode = 'trail';
+
 export function invalidateMeCache(): void {
-  CACHE.delete('me');
-  INFLIGHT.delete('me');
-  bumpEpoch('me');
+  for (const key of Array.from(CACHE.keys())) {
+    if (key.startsWith('me:')) {
+      CACHE.delete(key);
+      bumpEpoch(key);
+    }
+  }
+  for (const key of Array.from(INFLIGHT.keys())) {
+    if (key.startsWith('me:')) {
+      INFLIGHT.delete(key);
+      bumpEpoch(key);
+    }
+  }
 }
 
 function archiveDaysKey(from: string, to: string): string {
   return `archive:days:${from}:${to}`;
 }
 
-function hallOfFamePodiumKey(date: string): string {
-  return `hof:podium:${date}`;
+function hallOfFamePodiumKey(date: string, mode: GameMode): string {
+  return `hof:podium:${mode}:${date}`;
 }
 
 // Sync server settings to local prefs when user data is available
@@ -148,8 +164,9 @@ function syncGuestNameToStorage(me: MeResponse): void {
 }
 
 export const cachedApi = {
-  me: async (): Promise<MeResponse> => {
-    const me = await fetchCached('me', () => api.me(), ME_TTL_MS);
+  me: async (mode: GameMode = 'trail'): Promise<MeResponse> => {
+    lastMeMode = mode;
+    const me = await fetchCached(meCacheKey(mode), () => api.me(mode), ME_TTL_MS);
     syncMeSettingsToPrefs(me);
     syncGuestNameToStorage(me);
     return me;
@@ -172,16 +189,17 @@ export const cachedApi = {
       LEADERBOARD_TTL_MS
     ),
 
-  hallOfFamePodium: async (date: string): Promise<HallOfFamePodiumResponse> =>
+  hallOfFamePodium: async (date: string, mode: GameMode = 'trail'): Promise<HallOfFamePodiumResponse> =>
     fetchCached(
-      hallOfFamePodiumKey(date),
-      () => api.hallOfFamePodium(date),
+      hallOfFamePodiumKey(date, mode),
+      () => api.hallOfFamePodium(date, mode),
       HALL_OF_FAME_TTL_MS
     ),
 };
 
-export async function fetchMeFresh(): Promise<MeResponse> {
-  const me = await fetchFresh('me', () => api.me(), ME_TTL_MS);
+export async function fetchMeFresh(mode: GameMode = 'trail'): Promise<MeResponse> {
+  lastMeMode = mode;
+  const me = await fetchFresh(meCacheKey(mode), () => api.me(mode), ME_TTL_MS);
   syncMeSettingsToPrefs(me);
   syncGuestNameToStorage(me);
   return me;
@@ -207,8 +225,11 @@ export async function fetchLeaderboardAroundFresh(date: string, rank: number, wi
   );
 }
 
-export function readCachedMe(): MeResponse | null {
-  return readCache<MeResponse>('me');
+export function readCachedMe(mode?: GameMode): MeResponse | null {
+  if (mode) return readCache<MeResponse>(meCacheKey(mode));
+  const preferred = readCache<MeResponse>(meCacheKey(lastMeMode));
+  if (preferred) return preferred;
+  return readCache<MeResponse>(meCacheKey('trail')) ?? readCache<MeResponse>(meCacheKey('classic'));
 }
 
 export function readCachedLeaderboardTop(date: string, limit = 50, offset = 0): LeaderboardTopResponse | null {
@@ -223,8 +244,9 @@ export function readCachedLeaderboardAround(date: string, rank: number, window =
   return readCache<LeaderboardAroundResponse>(leaderboardAroundKey(date, rank, window));
 }
 
-export function prefetchAccount(): void {
-  primeCache('me', () => api.me(), ME_TTL_MS);
+export function prefetchAccount(mode: GameMode = 'trail'): void {
+  lastMeMode = mode;
+  primeCache(meCacheKey(mode), () => api.me(mode), ME_TTL_MS);
 }
 
 export function prefetchLeaderboard(date: string, limit = 50): void {
@@ -258,12 +280,12 @@ export async function getCachedArchiveDays(from: string, to: string): Promise<Ar
   return fetchCached(archiveDaysKey(from, to), () => api.archiveDays(from, to), ARCHIVE_DAYS_TTL_MS);
 }
 
-export function prefetchHallOfFame(dates: string[]): void {
+export function prefetchHallOfFame(dates: string[], mode: GameMode = 'trail'): void {
   for (const date of dates) {
-    primeCache(hallOfFamePodiumKey(date), () => api.hallOfFamePodium(date), HALL_OF_FAME_TTL_MS);
+    primeCache(hallOfFamePodiumKey(date, mode), () => api.hallOfFamePodium(date, mode), HALL_OF_FAME_TTL_MS);
   }
 }
 
-export function readCachedHallOfFamePodium(date: string): HallOfFamePodiumResponse | null {
-  return readCache<HallOfFamePodiumResponse>(hallOfFamePodiumKey(date));
+export function readCachedHallOfFamePodium(date: string, mode: GameMode = 'trail'): HallOfFamePodiumResponse | null {
+  return readCache<HallOfFamePodiumResponse>(hallOfFamePodiumKey(date, mode));
 }

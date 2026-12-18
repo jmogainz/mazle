@@ -25,6 +25,9 @@ export type UserStats = {
   goldCount: number;
   silverCount: number;
   bronzeCount: number;
+  mode?: 'classic' | 'trail';
+  avgMoveCount?: number | null;
+  cleanParCount?: number;
 };
 
 export type MeResponse = {
@@ -90,10 +93,13 @@ export type LeaderboardPodiumEntry = {
   rank: 1 | 2 | 3;
   displayName: string;
   timeMs: number;
-  attemptsUsed: number;
+  attemptsUsed?: number | null;
   characterId: string;
   skinId: string;
   isMe?: boolean;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
 };
 
 export type LeaderboardTopResponse = {
@@ -129,6 +135,96 @@ export type LeaderboardSubmitResponse = {
   updated: boolean;
 };
 
+export type TrailLeaderboardBoard = 'fastest' | 'strokes';
+
+export type TrailLeaderboardEntry = {
+  rank: number;
+  displayName: string;
+  activeTimeMs: number;
+  moveCount: number;
+  par: number;
+  cleanPar: boolean;
+  submittedAt: string;
+  characterId: string;
+  skinId: string;
+  isMe?: boolean;
+};
+
+export type TrailLeaderboardPodiumEntry = {
+  rank: 1 | 2 | 3;
+  displayName: string;
+  activeTimeMs: number;
+  moveCount: number;
+  par: number;
+  cleanPar: boolean;
+  submittedAt: string;
+  characterId: string;
+  skinId: string;
+  isMe?: boolean;
+};
+
+export type TrailLeaderboardTopResponse = {
+  date: string;
+  board: TrailLeaderboardBoard;
+  entries: TrailLeaderboardEntry[];
+  podium?: TrailLeaderboardPodiumEntry[];
+  total?: number;
+  nextOffset?: number | null;
+};
+
+export type TrailLeaderboardMeResponse =
+  | {
+    date: string;
+    board: TrailLeaderboardBoard;
+    rank: number;
+    displayName: string;
+    activeTimeMs: number;
+    moveCount: number;
+    par: number;
+    cleanPar: boolean;
+    submittedAt: string;
+    characterId: string;
+    skinId: string;
+  }
+  | null;
+
+export type TrailLeaderboardAroundResponse = {
+  date: string;
+  board: TrailLeaderboardBoard;
+  entries: TrailLeaderboardEntry[];
+};
+
+export type TrailLeaderboardSubmitRequest = {
+  date: string;
+  /** Legacy experimental metric fields: accepted but ignored server-side. */
+  activeTimeMs?: number;
+  moveCount?: number;
+  par?: number;
+  cleanPar?: boolean;
+  puzzleNumber?: number;
+  seed?: string;
+};
+
+export type TrailLeaderboardSubmitResponse = {
+  ok: true;
+  created: boolean;
+  alreadyLocked: boolean;
+  updated: boolean;
+  ranks: {
+    fastest: number | null;
+    strokes: number | null;
+  };
+  entry: {
+    date: string;
+    displayName: string;
+    activeTimeMs: number;
+    moveCount: number;
+    par: number;
+    cleanPar: boolean;
+    submittedAt: string;
+  } | null;
+};
+
 export type ResultsAttempt = {
   moveCount: number;
   correctMoves?: number;
@@ -139,8 +235,16 @@ export type ResultsAttempt = {
 
 export type ResultsRecordRequest = {
   date: string;
+  mode?: 'classic' | 'trail';
   completed: boolean;
   timeMs?: number;
+  activeTimeMs?: number;
+  moveCount?: number;
+  par?: number;
+  optimalMoves?: number;
+  cleanPar?: boolean;
+  puzzleNumber?: number;
+  seed?: string;
   attemptsUsed?: number;
   attemptScores?: number[];
   attempts?: ResultsAttempt[];
@@ -152,16 +256,22 @@ export type ResultsRecordResponse = {
   created: boolean;
   result: {
     date: string;
+    mode?: 'classic' | 'trail';
     completed: boolean;
     timeMs: number | null;
+    moveCount?: number | null;
+    par?: number | null;
+    cleanPar?: boolean | null;
     attemptsUsed: number | null;
     attemptScores: number[] | null;
     attempts: ResultsAttempt[] | null;
+    isRecent?: boolean;
   };
 };
 
 export type AnalyticsStartRequest = {
   date: string;
+  mode?: 'classic' | 'trail';
 };
 
 export type AnalyticsStartResponse = {
@@ -172,6 +282,7 @@ export type AnalyticsStartResponse = {
 export type AnalyticsShareRequest = {
   date: string;
   kind: 'copy' | 'native';
+  mode?: 'classic' | 'trail';
 };
 
 export type AnalyticsShareResponse = {
@@ -181,6 +292,7 @@ export type AnalyticsShareResponse = {
 
 export type AnalyticsViewRequest = {
   date: string;
+  mode?: 'classic' | 'trail';
 };
 
 export type AnalyticsViewResponse = {
@@ -192,18 +304,27 @@ export type ResultsDayResponse = {
   ok: true;
   result: {
     date: string;
+    mode?: 'classic' | 'trail';
     completed: boolean;
     timeMs: number | null;
+    moveCount?: number | null;
+    par?: number | null;
+    cleanPar?: boolean | null;
     attemptsUsed: number | null;
     attemptScores: number[] | null;
     attempts: ResultsAttempt[] | null;
+    isRecent?: boolean;
   } | null;
 };
 
 export type ResultsHistoryRow = {
   date: string;
+  mode?: 'classic' | 'trail';
   completed: boolean;
   timeMs: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
   attemptsUsed: number | null;
   attemptScores: number[] | null;
   isRecent: boolean;
@@ -216,8 +337,14 @@ export type ResultsHistoryResponse = {
 
 export type ResultsImportRow = {
   date: string;
+  mode?: 'classic' | 'trail';
   completed: boolean;
   timeMs?: number | null;
+  activeTimeMs?: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  optimalMoves?: number | null;
+  cleanPar?: boolean | null;
   attemptsUsed?: number | null;
   attemptScores?: number[] | null;
   attempts?: ResultsAttempt[] | null;
@@ -236,6 +363,7 @@ export type ResultsImportResponse = {
 
 export type HallOfFamePodiumResponse = {
   date: string;
+  mode?: 'classic' | 'trail';
   podium: LeaderboardPodiumEntry[];
 };
 

@@ -1,22 +1,28 @@
 'use client';
 
 import React from 'react';
-import { MapType, HINTS_ENABLED } from '@/game/types';
+import { GameMode, MapType, HINTS_ENABLED } from '@/game/types';
 import styles from './HelpModal.module.css';
-import { HELP_CONTENT } from './helpContent';
+import { HELP_CONTENT, HELP_CONTENT_CLASSIC } from './helpContent';
 import Image from 'next/image';
 
 interface HelpModalProps {
   onClose: () => void;
   hintsEnabled?: boolean;
+  mode?: GameMode;
 }
 
 function HelpModal({
   onClose,
   hintsEnabled = HINTS_ENABLED,
+  mode = 'trail',
 }: HelpModalProps) {
+  const isClassic = mode === 'classic';
+  const content = isClassic ? HELP_CONTENT_CLASSIC : HELP_CONTENT;
+  const showHints = isClassic && hintsEnabled;
+
   return (
-    <div className={styles.overlay} onClick={onClose}>
+    <div className={styles.overlay} onClick={onClose} data-testid="help-modal" data-mode={mode}>
       <div className={styles.card} onClick={(e) => e.stopPropagation()}>
         <button className={styles.closeButton} onClick={onClose} aria-label="Close">
           <svg viewBox="0 0 24 24" className={styles.closeIcon}>
@@ -24,19 +30,20 @@ function HelpModal({
           </svg>
         </button>
 
-        <h2 className={styles.title}>{HELP_CONTENT.title}</h2>
+        <h2 className={styles.title}>{content.title}</h2>
 
         <div className={styles.goalSection}>
           <div className={styles.tileGoalLarge}></div>
           <div className={styles.goalTextWrapper}>
-            <p className={styles.goalText}>{HELP_CONTENT.goal.primary}</p>
-            <p className={styles.goalSubtext}>{HELP_CONTENT.goal.secondary[0]}</p>
-            <p className={styles.goalSubtext}>{HELP_CONTENT.goal.secondary[1]}</p>
+            <p className={styles.goalText}>{content.goal.primary}</p>
+            {content.goal.secondary.map((line, index) => (
+              <p key={index} className={styles.goalSubtext}>{line}</p>
+            ))}
           </div>
         </div>
 
         <div className={styles.section}>
-          <h3 className={styles.sectionTitleCentered}>{HELP_CONTENT.controls.title}</h3>
+          <h3 className={styles.sectionTitleCentered}>{content.controls.title}</h3>
           <div className={styles.controlsRow}>
             <div className={styles.controlOption}>
               <div className={styles.controlIcon}>
@@ -49,7 +56,7 @@ function HelpModal({
                 </svg>
               </div>
               <span className={`${styles.controlLabelKeys} ${styles.controlLabelSwipe}`}>
-                {HELP_CONTENT.controls.labels.swipe}
+                {content.controls.labels.swipe}
               </span>
             </div>
             <div className={styles.controlOption}>
@@ -61,7 +68,7 @@ function HelpModal({
                   <span className={styles.keySmall}><span className={styles.arrowRight}></span></span>
                 </div>
               </div>
-              <span className={styles.controlLabelKeys}>{HELP_CONTENT.controls.labels.arrows}</span>
+              <span className={styles.controlLabelKeys}>{content.controls.labels.arrows}</span>
             </div>
             <div className={styles.controlOption}>
               <div className={styles.controlKeys}>
@@ -72,13 +79,13 @@ function HelpModal({
                   <span className={styles.keySmall}>D</span>
                 </div>
               </div>
-              <span className={styles.controlLabelKeys}>{HELP_CONTENT.controls.labels.wasd}</span>
+              <span className={styles.controlLabelKeys}>{content.controls.labels.wasd}</span>
             </div>
           </div>
         </div>
 
         <div className={styles.section}>
-          <h3 className={styles.sectionTitleCentered}>{HELP_CONTENT.tiles.title}</h3>
+          <h3 className={styles.sectionTitleCentered}>{content.tiles.title}</h3>
           <div className={styles.animationGridColumns}>
             <div className={styles.animationColumn}>
               {/* Ice - slides through and disappears */}
@@ -91,7 +98,7 @@ function HelpModal({
                   <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
                   <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
                 </div>
-                <span className={styles.demoLabel}>{HELP_CONTENT.tiles.labels.ice}</span>
+                <span className={styles.demoLabel}>{content.tiles.labels.ice}</span>
               </div>
 
               {/* Ground - stops on ground */}
@@ -104,7 +111,7 @@ function HelpModal({
                   <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
                   <div className={styles.demoTile}><div className={styles.tileFloorEx} /></div>
                 </div>
-                <span className={styles.demoLabel}>{HELP_CONTENT.tiles.labels.ground}</span>
+                <span className={styles.demoLabel}>{content.tiles.labels.ground}</span>
               </div>
 
               {/* Wall - blocks in middle */}
@@ -117,7 +124,7 @@ function HelpModal({
                   <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
                   <div className={styles.demoTile}><div className={styles.tileWallEx} /></div>
                 </div>
-                <span className={styles.demoLabel}>{HELP_CONTENT.tiles.labels.wall}</span>
+                <span className={styles.demoLabel}>{content.tiles.labels.wall}</span>
               </div>
             </div>
 
@@ -165,16 +172,16 @@ function HelpModal({
                     <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
                   </div>
                 </div>
-                <span className={styles.demoLabel}>{HELP_CONTENT.tiles.labels.ledge}</span>
+                <span className={styles.demoLabel}>{content.tiles.labels.ledge}</span>
               </div>
             </div>
           </div>
         </div>
 
-        {hintsEnabled && (
+        {showHints && (
           <div className={styles.section}>
-            <h3 className={styles.sectionTitleCentered}>{HELP_CONTENT.hints.title}</h3>
-            <p className={styles.hintSubtext}>{HELP_CONTENT.hints.intro}</p>
+            <h3 className={styles.sectionTitleCentered}>{content.hints.title}</h3>
+            <p className={styles.hintSubtext}>{content.hints.intro}</p>
             <div className={styles.exampleRow}>
               <div className={styles.exampleTile}>
                 <div className={styles.tileHintDark} />
@@ -192,12 +199,12 @@ function HelpModal({
                 <div className={styles.tileIceEx} />
               </div>
             </div>
-            <p className={styles.exampleCaption}>{HELP_CONTENT.hints.caption}</p>
+            <p className={styles.exampleCaption}>{content.hints.caption}</p>
           </div>
         )}
 
         <button className={styles.gotItButton} onClick={onClose}>
-          {HELP_CONTENT.cta}
+          {content.cta}
         </button>
       </div>
     </div>

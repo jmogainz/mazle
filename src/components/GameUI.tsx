@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { GameState } from '@/game/types';
-import { onGameEvent } from '@/game/events';
+import { createPortal, flushSync } from 'react-dom';
+import { GameState, GameMode } from '@/game/types';
+import { emitGameEvent, onGameEvent } from '@/game/events';
 import { formatTime } from '@/utils/storage';
 import { STORAGE_KEYS, DEFAULT_LIVES } from '@/constants/game';
 import styles from './GameUI.module.css';
@@ -10,6 +11,7 @@ import styles from './GameUI.module.css';
 interface InitialGameState {
   lives?: number;
   currentAttemptMoves?: number;
+  moveCount?: number;
   elapsedTimeMs?: number;
   penaltyTimeMs?: number;
   maxLives?: number;
@@ -19,6 +21,7 @@ interface GameUIProps {
   puzzleNumber: number;
   puzzleLabel?: string;
   optimalMoves: number;
+  mode?: GameMode;
   variant?: 'header' | 'footer';
   hidePuzzleNumber?: boolean;
   initialState?: InitialGameState;
@@ -30,15 +33,13 @@ interface GameUIProps {
   loading?: boolean; // When true, show skeleton placeholders
   analysisAnimationComplete?: boolean; // When true, solution animation has finished
   isResultModalActive?: boolean; // When true, the scorecard/share card is visible
-  adventureScoreboard?: {
-    starThresholds: { three: number; two: number; one: number };
-  };
 }
 
 export default function GameUI({
   puzzleNumber,
   puzzleLabel,
   optimalMoves,
+  mode = 'classic',
   variant = 'header',
   hidePuzzleNumber = false,
   initialState,
@@ -50,9 +51,11 @@ export default function GameUI({
   loading = false,
   analysisAnimationComplete = false,
   isResultModalActive = false,
-  adventureScoreboard,
 }: GameUIProps) {
   const [currentAttemptMoves, setCurrentAttemptMoves] = useState(initialState?.currentAttemptMoves ?? 0);
+  const [moveCount, setMoveCount] = useState(
+    initialState?.moveCount ?? initialState?.currentAttemptMoves ?? 0
+  );
   const [maxLives, setMaxLives] = useState(propMaxLives ?? initialState?.maxLives ?? DEFAULT_LIVES);
   const [lives, setLives] = useState(initialState?.lives ?? maxLives);
   const [elapsedTime, setElapsedTime] = useState(initialState?.elapsedTimeMs ?? 0);
@@ -64,7 +67,7 @@ export default function GameUI({
   const [reviewHintTarget, setReviewHintTarget] = useState<number | null>(null);
   const [showLivesTooltip, setShowLivesTooltip] = useState(false);
   const [isTooltipFadingOut, setIsTooltipFadingOut] = useState(false);
-  const [flyingPenalty, setFlyingPenalty] = useState<{ x: number, y: number, targetX: number, targetY: number } | null>(null);
+  const [flyingPenalty, setFlyingPenalty] = useState<{ x: number, y: number, targetX: number, targetY: number, final: boolean } | null>(null);
   const displayLabel = puzzleLabel ?? `#${puzzleNumber}`;
 
   const targetPenaltyTimeMsRef = useRef(initialState?.penaltyTimeMs ?? 0);
@@ -124,6 +127,9 @@ export default function GameUI({
       if (initialState.currentAttemptMoves !== undefined) {
         setCurrentAttemptMoves(initialState.currentAttemptMoves);
       }
+      if (initialState.moveCount !== undefined) {
+        setMoveCount(initialState.moveCount);
+      }
       if (initialState.elapsedTimeMs !== undefined) {
         setElapsedTime(initialState.elapsedTimeMs);
       }
@@ -139,6 +145,8 @@ export default function GameUI({
 
   // Handle lives tooltip hint behavior
   useEffect(() => {
+    // Open Trail has no lives-based hints/tooltips.
+    if (mode === 'trail') return;
     // Only trigger if game is over (frozen), not loading, and not already triggered
     if (frozen && !loading && !hasTriggeredLivesTooltipRef.current) {
       if (typeof window === 'undefined') return;
@@ -188,7 +196,7 @@ export default function GameUI({
         clearTimeout(cleanupTimer);
       };
     }
-  }, [frozen, analysisAnimationComplete, loading, isResultModalActive, lives, maxLives]);
+  }, [frozen, analysisAnimationComplete, loading, isResultModalActive, lives, maxLives, mode]);
 
   // Clear tooltip when leaving a completed state or switching puzzles
   useEffect(() => {
@@ -205,6 +213,7 @@ export default function GameUI({
     const unsubscribeState = onGameEvent('stateUpdate', (data) => {
       const state = data as GameState & { maxLives?: number };
       setCurrentAttemptMoves(state.currentAttemptMoves);
+      setMoveCount(state.moveCount ?? state.currentAttemptMoves);
       setLives(state.lives);
       if (state.maxLives !== undefined) {
         setMaxLives(state.maxLives);
@@ -216,6 +225,8 @@ export default function GameUI({
 
       if (state.startTime === 0) {
         setElapsedTime(0);
+      } else if (state.isComplete && state.lives === 0 && state.endTime != null) {
+        setElapsedTime(state.endTime - state.startTime);
       }
     });
 
@@ -224,31 +235,32 @@ export default function GameUI({
     });
 
     const unsubscribeLifeLost = onGameEvent('lifeLost', (data) => {
-      const { lives: newLives, finalPos } = data as { lives: number; finalPos?: { x: number, y: number } };
+      if (mode === 'trail') return;
+      const { lives: newLives, finalPos, canvasPoint } = data as {
+        lives: number;
+        finalPos?: { x: number; y: number };
+        canvasPoint?: { x: number; y: number };
+      };
 
       // Calculate screen position for DOM penalty fly-in
-      if (finalPos) {
-        const canvas = document.querySelector('canvas');
+      if (finalPos || canvasPoint) {
+        const canvas = document.querySelector<HTMLCanvasElement>('.game-container canvas');
         const timerEl = timerRef.current;
         if (canvas && timerEl) {
           const canvasRect = canvas.getBoundingClientRect();
           const timerRect = timerEl.getBoundingClientRect();
 
-          // The puzzle is centered in the canvas, so we need to account for the offset
-          // Canvas displays at CSS size, but Phaser coordinates are at base resolution
-          // The canvas CSS size matches the puzzle (no internal offset visible to DOM)
-          // Since the canvas shrinks to fit the puzzle, grid coords map directly
           const scaleX = canvasRect.width / (canvas.width || 1);
           const scaleY = canvasRect.height / (canvas.height || 1);
 
-          const startX = canvasRect.left + (finalPos.x * 64 + 32) * scaleX;
-          const startY = canvasRect.top + (finalPos.y * 64 + 32) * scaleY;
+          const startX = canvasRect.left + (canvasPoint ? canvasPoint.x : (finalPos!.x * 64 + 32)) * scaleX;
+          const startY = canvasRect.top + (canvasPoint ? canvasPoint.y : finalPos!.y * 64 + 32) * scaleY;
           const targetX = timerRect.left + timerRect.width / 2;
           const targetY = timerRect.top + timerRect.height / 2;
 
           // Spawn DOM fly-in after a short delay
           setTimeout(() => {
-            setFlyingPenalty({ x: startX, y: startY, targetX, targetY });
+            setFlyingPenalty({ x: startX, y: startY, targetX, targetY, final: newLives === 0 });
           }, 150);
         }
       }
@@ -270,7 +282,7 @@ export default function GameUI({
       unsubscribeComplete();
       unsubscribeLifeLost();
     };
-  }, [frozen, hintsEnabled]);
+  }, [frozen, hintsEnabled, mode]);
 
   // Handle Flying Penalty Animation (Distance-Based)
   useEffect(() => {
@@ -278,42 +290,10 @@ export default function GameUI({
       const el = penaltyRef.current;
       const { x: sx, y: sy, targetX: tx, targetY: ty } = flyingPenalty;
 
-      const dx = tx - sx;
-      const dy = ty - sy;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      // Constants
-      const TOTAL_DURATION = 1500;
-      const POP_DURATION = 225; // 15% of 1500
-      const FADE_DISTANCE_PX = 150; // Pixel distance from end to start fading
-
-      // Calculate Fade Timing
-      // Flight distance is effectively the whole dist (though visibly starts after pop)
-      // We want opacity 1 until we are FADE_DISTANCE_PX away.
-      // 0 -> dist. Fade starts at (dist - FADE_DISTANCE_PX).
-      // Fraction of journey = (dist - FADE_DISTANCE_PX) / dist.
-
-      let fadeStartRatio = Math.max(0.2, (dist - FADE_DISTANCE_PX) / dist);
-      // Ensure fade doesn't start before POP ends implies mapped to time.
-      // Flight starts at 10% (after pop/settle).
-      // Let's model positions:
-      // 0 (0%): Start
-      // 0.1 (10%): Start (settled)
-      // 1.0 (100%): End
-      // Interpolation is linear from 0.1 to 1.0.
-      // So time T where pos is FadeStart:
-      // T_fade = 0.1 + (1.0 - 0.1) * fadeStartRatio
-
-      const timeFadeStart = 0.1 + (0.9 * fadeStartRatio);
-
-      // Final Opacity keyframes:
-      // 0 -> 0.1: Opacity flow (0->1)
-      // 0.1 -> timeFadeStart: Opacity 1
-      // 1.0: Opacity 0
-
-      // Timer update should happen slightly after fade start
-      const timerUpdateRatio = timeFadeStart + 0.05; // 5% later
-      const timerUpdateDelay = TOTAL_DURATION * timerUpdateRatio;
+      // The original pop occupies the first 10% of the motion. Fade over
+      // the last 150px, keeping at least 20% of even a short flight opaque.
+      const dist = Math.hypot(tx - sx, ty - sy);
+      const timeFadeStart = 0.1 + 0.9 * Math.max(0.2, 1 - 150 / dist);
 
       const animation = el.animate([
         { opacity: 0, transform: `translate(${sx}px, ${sy}px) translate(-50%, -50%) scale(0.8)`, offset: 0 },
@@ -322,25 +302,44 @@ export default function GameUI({
         { opacity: 1, offset: timeFadeStart }, // Start fading
         { opacity: 0, transform: `translate(${tx}px, ${ty}px) translate(-50%, -50%) scale(1)`, offset: 1 }
       ], {
-        duration: TOTAL_DURATION,
+        duration: 1500,
         easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
         fill: 'forwards'
       });
 
-      // Schedule Timer Update
-      const timerTimeout = setTimeout(() => {
-        setVisualPenaltyTimeMs(targetPenaltyTimeMsRef.current);
-        setPenaltyFlash(true);
-        setTimeout(() => setPenaltyFlash(false), 1500);
-      }, timerUpdateDelay);
+      // The eased flight has a long, nearly transparent tail. Hand off the
+      // last 15% of the fade to the clock as the glyphs reach the digits.
+      const impactProgress = 1 - (1 - timeFadeStart) * 0.15;
+      let applied = false;
+      const applyPenalty = () => {
+        if (applied) return;
+        applied = true;
+        // Paint the new value and the first red frame together.
+        flushSync(() => {
+          setVisualPenaltyTimeMs(targetPenaltyTimeMsRef.current);
+          setPenaltyFlash(true);
+        });
+      };
+      const checkImpact = () => {
+        const progress = animation.effect?.getComputedTiming().progress;
+        if (progress != null && progress >= impactProgress) {
+          applyPenalty();
+        } else {
+          frame = requestAnimationFrame(checkImpact);
+        }
+      };
+      let frame = requestAnimationFrame(checkImpact);
 
       animation.onfinish = () => {
+        cancelAnimationFrame(frame);
+        applyPenalty(); // Fallback if frame callbacks were suspended.
         setFlyingPenalty(null);
+        emitGameEvent('penaltyAnimationComplete', { final: flyingPenalty.final });
       };
 
       return () => {
+        cancelAnimationFrame(frame);
         animation.cancel();
-        clearTimeout(timerTimeout);
       };
     }
   }, [flyingPenalty]);
@@ -379,47 +378,24 @@ export default function GameUI({
     );
   }
 
-  if (adventureScoreboard) {
-    const projectedStars = currentAttemptMoves <= adventureScoreboard.starThresholds.three
-      ? 3
-      : currentAttemptMoves <= adventureScoreboard.starThresholds.two
-        ? 2
-        : 1;
-    const targetMoves = projectedStars === 3
-      ? adventureScoreboard.starThresholds.three
-      : projectedStars === 2
-        ? adventureScoreboard.starThresholds.two
-        : adventureScoreboard.starThresholds.one;
-
+  // Trail header: live move counter only — no lives, no timer, par hidden, no mode badge.
+  if (mode === 'trail') {
     return (
-      <div className={`${styles.headerContainer} ${styles.adventureHeaderContainer}`}>
-        <div className={styles.adventureScoreboard}>
-          <div
-            className={`${styles.adventureMovesGroup} ${!loading && movesRemaining <= 3 ? styles.adventureMovesDanger : ''}`}
-            aria-label={`${Math.max(0, movesRemaining)} moves left`}
-          >
-            <span key={movesRemaining} className={styles.adventureMovesValue} data-testid="adventure-moves-remaining">
-              {loading ? '00' : Math.max(0, movesRemaining)}
-            </span>
-            <span className={styles.adventureStatLabel}>MOVES LEFT</span>
-          </div>
-
-          <div className={styles.adventureScoreDivider} aria-hidden="true" />
-
-          <div className={styles.adventureStarsGroup}>
-            <div
-              className={styles.adventureStarRow}
-              aria-label={`${projectedStars} stars currently available`}
+      <div className={styles.headerContainer}>
+        <div
+          className={styles.trailHeader}
+          data-testid="trail-header"
+        >
+          <div className={styles.trailMoves}>
+            <span
+              key={moveCount}
+              className={`${styles.trailMovesValue} ${loading ? styles.skeleton : ''}`}
+              data-testid="trail-moves"
+              aria-label={`${moveCount} moves`}
             >
-              {[1, 2, 3].map((star) => (
-                <svg key={star} viewBox="0 0 24 24" className={star <= projectedStars ? styles.adventureStarOn : styles.adventureStarOff} aria-hidden="true">
-                  <path d="m12 2.4 2.9 5.88 6.49.94-4.7 4.58 1.11 6.46L12 17.21l-5.8 3.05 1.11-6.46-4.7-4.58 6.49-.94L12 2.4Z" />
-                </svg>
-              ))}
-            </div>
-            <span className={styles.adventureStarTarget}>
-              {loading ? 'Calculating star targets' : `${projectedStars}-star target · ${targetMoves} moves`}
+              {loading ? '00' : moveCount}
             </span>
+            <span className={styles.trailMovesLabel}>Moves</span>
           </div>
         </div>
       </div>
@@ -430,14 +406,10 @@ export default function GameUI({
   // Single return with conditional content to prevent DOM tree swapping
   return (
     <div className={styles.headerContainer}>
-      {/* Global Flying Penalty (DOM-based to sit above UI) */}
-      {flyingPenalty && (
-        <div
-          ref={penaltyRef}
-          className={styles.domPenaltyPopup}
-        >
-          +30s
-        </div>
+      {/* Filtered scoreboard ancestors would offset fixed viewport coordinates. */}
+      {flyingPenalty && createPortal(
+        <div ref={penaltyRef} className={styles.domPenaltyPopup}>+30s</div>,
+        document.body
       )}
 
       {!hidePuzzleNumber && !loading && (
@@ -542,7 +514,11 @@ export default function GameUI({
 
         {/* Time */}
         <div className={styles.statGroup}>
-          <span ref={timerRef} className={`${styles.statValue} ${loading ? styles.skeleton : ''} ${!loading && penaltyFlash ? styles.penaltyFlash : ''}`}>
+          <span
+            ref={timerRef}
+            className={`${styles.statValue} ${loading ? styles.skeleton : ''} ${!loading && penaltyFlash ? styles.penaltyFlash : ''}`}
+            onAnimationEnd={() => setPenaltyFlash(false)}
+          >
             {loading ? '0:00' : formatTime(totalDisplayTime)}
           </span>
           <div className={styles.statLabelRow}>

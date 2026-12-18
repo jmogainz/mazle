@@ -50,7 +50,7 @@ export async function GET(request: Request) {
     }
     return res;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to load archive';
-    return jsonError(500, 'ARCHIVE_FAILED', message);
+    console.error('[archive/days] failed', err);
+    return jsonError(500, 'ARCHIVE_FAILED', 'Failed to load archive.');
   }
 }

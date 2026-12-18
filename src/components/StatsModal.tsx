@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { PlayerStats } from '@/game/types';
+import { GameMode, PlayerStats } from '@/game/types';
 import { formatTime } from '@/utils/storage';
 import { DEFAULT_LIVES } from '@/constants/game';
 import CharacterIcon from './CharacterIcon';
@@ -22,14 +22,21 @@ export type StatsModalMeData = {
     playedStreak?: number;
     maxPlayedStreak?: number;
     winStreak?: number;
+    mode?: 'classic' | 'trail';
+    avgMoveCount?: number | null;
+    cleanParCount?: number;
   };
   provider?: string;
 };
 
 export type StatsHistoryEntry = {
   date: string;
+  mode?: 'classic' | 'trail';
   completed: boolean;
   timeMs: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
   attemptsUsed: number | null;
   puzzleNumber: number;
   attemptScores?: number[] | null;
@@ -40,10 +47,11 @@ interface StatsModalProps {
   stats: PlayerStats;
   me?: StatsModalMeData | null;
   accountHistory?: StatsHistoryEntry[] | null;
+  mode?: GameMode;
   onClose: () => void;
 }
 
-function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onClose }: StatsModalProps) {
+function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, mode = 'trail', onClose }: StatsModalProps) {
   // Fallback: fetch internally if props not provided (e.g. play-client)
   const [internalMe, setInternalMe] = useState<StatsModalMeData | null>(null);
   const [internalHistory, setInternalHistory] = useState<StatsHistoryEntry[] | null>(null);
@@ -53,19 +61,23 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onC
     if (!needsInternalFetch) return;
     let cancelled = false;
     import('@/lib/api/cached').then(({ fetchMeFresh }) => {
-      fetchMeFresh().then((me) => {
+      fetchMeFresh(mode).then((me) => {
         if (cancelled) return;
         setInternalMe(me as StatsModalMeData | null);
         if (me?.mode === 'user' && me?.userId) {
           import('@/lib/api').then(({ api }) => {
-            api.resultsHistory().then((res) => {
+            api.resultsHistory(mode).then((res) => {
               if (cancelled) return;
               import('@/game/puzzleGenerator').then(({ getPuzzleNumberFromNyDateString }) => {
                 const mapped = res.history
                   .map((row) => ({
                     date: row.date,
+                    mode: row.mode ?? mode,
                     completed: row.completed,
                     timeMs: row.timeMs ?? null,
+                    moveCount: row.moveCount ?? null,
+                    par: row.par ?? null,
+                    cleanPar: row.cleanPar ?? null,
                     attemptsUsed: row.attemptsUsed ?? null,
                     attemptScores: row.attemptScores ?? null,
                     isRecent: row.isRecent,
@@ -80,7 +92,7 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onC
       }).catch(() => null);
     });
     return () => { cancelled = true; };
-  }, [needsInternalFetch]);
+  }, [needsInternalFetch, mode]);
 
   const me = needsInternalFetch ? internalMe : (meProp ?? null);
   const accountHistory = needsInternalFetch ? internalHistory : (accountHistoryProp ?? null);
@@ -112,12 +124,16 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onC
     () =>
       stats.history.map((entry) => ({
         date: entry.date,
+        mode: entry.mode ?? mode,
         completed: entry.completed,
         timeMs: entry.timeMs ?? null,
+        moveCount: entry.moveCount ?? null,
+        par: entry.par ?? entry.optimalMoves ?? null,
+        cleanPar: entry.cleanPar ?? null,
         attemptsUsed: entry.attemptsUsed ?? null,
         puzzleNumber: entry.puzzleNumber,
       })),
-    [stats.history]
+    [stats.history, mode]
   );
   const historyEntries = isAccount ? (accountHistory ?? []) : localHistory;
   const recentHistory = useMemo(() => historyEntries.slice(-20).reverse(), [historyEntries]);
@@ -191,6 +207,12 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onC
                 <span className={styles.statValue}>{avgTimeMs > 0 ? formatTime(avgTimeMs) : '—'}</span>
                 <span className={styles.statLabel}>Avg Time</span>
               </div>
+              {isAccount && mode === 'trail' && (
+                <div className={styles.statChip}>
+                  <span className={styles.statValue}>{accountStats?.avgMoveCount != null ? Math.round(accountStats.avgMoveCount) : '—'}</span>
+                  <span className={styles.statLabel}>Avg Moves</span>
+                </div>
+              )}
               <div className={styles.statChip}>
                 <span className={styles.statValue}>{displayStreak}</span>
                 <span className={styles.statLabel}>Streak</span>
@@ -230,7 +252,9 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onC
                 Recent Games
               </div>
               <div className={styles.historyList}>
-                {recentHistory.map((game, index) => (
+                {recentHistory.map((game, index) => {
+                  const rowIsTrail = (game.mode ?? mode) === 'trail';
+                  return (
                   <div key={index} className={`${styles.historyItem} ${game.completed ? '' : styles.historyItemFailed}`}>
                     <span className={styles.historyLeft}>
                       <span className={styles.historyPuzzle}>#{game.puzzleNumber}</span>
@@ -239,12 +263,19 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, onC
                       </span>
                     </span>
                     {game.completed ? (
-                      <span className={styles.historyAttempts}>{game.attemptsUsed ?? 1}/{DEFAULT_LIVES}</span>
+                      rowIsTrail ? (
+                        <span className={styles.historyAttempts} title="moves/par">
+                          {game.moveCount ?? 0}/{game.par ?? 10}
+                        </span>
+                      ) : (
+                        <span className={styles.historyAttempts}>{game.attemptsUsed ?? 1}/{DEFAULT_LIVES}</span>
+                      )
                     ) : (
                       <span className={styles.historyDnf}>DNF</span>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

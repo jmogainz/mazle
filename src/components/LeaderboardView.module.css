@@ -754,3 +754,62 @@
 .podiumLoading .podiumBar {
   background: var(--color-surface);
 }
+
+/* Trail ranking board tabs + rule line (production trail only) */
+.boardHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  min-width: 0;
+  padding-bottom: 0.35rem;
+}
+
+.boardTabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.boardTab {
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 0 0.4rem;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  opacity: 0.68;
+  font-family: var(--font-main);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.boardTab:focus-visible {
+  outline: 2px solid #2f6b2d;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.boardTabActive {
+  opacity: 1;
+  font-weight: 900;
+  border-bottom-color: #2f6b2d;
+  background: rgba(47, 107, 45, 0.07);
+}
+
+.boardRule {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--color-text);
+  opacity: 0.72;
+  line-height: 1.3;
+}

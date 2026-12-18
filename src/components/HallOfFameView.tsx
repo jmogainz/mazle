@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { cachedApi, prefetchHallOfFame, readCachedHallOfFamePodium } from '@/lib/api/cached';
 import { addDays } from '@/lib/date';
 import { getNewYorkDateString, getPuzzleNumberFromNyDateString, LAUNCH_DATE_NY } from '@/game/puzzleGenerator';
+import type { GameMode } from '@/game/types';
 import { formatTimeMs } from '@/utils/storage';
 import CharacterIcon from './CharacterIcon';
 import styles from './HallOfFameView.module.css';
@@ -11,6 +12,7 @@ import type { HallOfFamePodiumResponse } from '@/lib/api/types';
 
 type HallOfFameViewProps = {
   initialDate?: string;
+  mode?: GameMode;
 };
 
 type LoadState<T> =
@@ -44,7 +46,7 @@ function buildAllDates(min: string, max: string): string[] {
   return dates;
 }
 
-export default function HallOfFameView({ initialDate }: HallOfFameViewProps) {
+export default function HallOfFameView({ initialDate, mode = 'trail' }: HallOfFameViewProps) {
   const todayDate = useMemo(() => getNewYorkDateString(), []);
   const yesterdayDate = useMemo(() => addDays(todayDate, -1), [todayDate]);
   // Hall of Fame only shows yesterday and earlier - never today
@@ -79,7 +81,7 @@ export default function HallOfFameView({ initialDate }: HallOfFameViewProps) {
   const loadPodium = useCallback((date: string) => {
     setPodiumStateByDate((prev) => {
       if (prev[date] && prev[date].status !== 'error') return prev;
-      const cached = readCachedHallOfFamePodium(date);
+      const cached = readCachedHallOfFamePodium(date, mode);
       if (cached) {
         return { ...prev, [date]: { status: 'loaded', data: cached } };
       }
@@ -87,21 +89,24 @@ export default function HallOfFameView({ initialDate }: HallOfFameViewProps) {
     });
     
     cachedApi
-      .hallOfFamePodium(date)
+      .hallOfFamePodium(date, mode)
       .then((data) => {
         setPodiumStateByDate((prev) => ({
           ...prev,
           [date]: { status: 'loaded', data },
         }));
       })
-      .catch((err) => {
-        const message = err instanceof Error ? err.message : 'Failed to load';
+      .catch(() => {
         setPodiumStateByDate((prev) => ({
           ...prev,
-          [date]: { status: 'error', message },
+          [date]: { status: 'error', message: 'Failed to load' },
         }));
       });
-  }, []);
+  }, [mode]);
+
+  useEffect(() => {
+    setPodiumStateByDate({});
+  }, [mode]);
 
   // Load visible date and nearby dates
   useEffect(() => {
@@ -125,8 +130,8 @@ export default function HallOfFameView({ initialDate }: HallOfFameViewProps) {
         datesToPrefetch.push(d);
       }
     }
-    prefetchHallOfFame(datesToPrefetch);
-  }, [getInitialDate, maxDate]);
+    prefetchHallOfFame(datesToPrefetch, mode);
+  }, [getInitialDate, maxDate, mode]);
 
   // Initial scroll position (no animation)
   useLayoutEffect(() => {

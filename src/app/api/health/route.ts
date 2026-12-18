@@ -26,7 +26,7 @@ export async function GET() {
   let ok = true;
 
   const publicEnv = process.env.NEXT_PUBLIC_ENV;
-  if (publicEnv && publicEnv !== 'prod') {
+  if (publicEnv === 'dev' || publicEnv === 'dev-test') {
     try {
       const seeded = await ensureDevSystemSeeded();
       checks.devSeed = { ok: seeded };

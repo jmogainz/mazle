@@ -3,6 +3,8 @@ import { ensureDbSchema, getDbPool } from '@/lib/server/db';
 import { ensureDevSystemSeeded } from '@/lib/server/devSeed';
 import { getSessionUserId } from '@/lib/server/identity';
 import { jsonError } from '@/lib/server/responses';
+import { isResultMode, type ResultMode } from '@/lib/server/account';
+import { getTrailPodium } from '@/lib/server/trailLeaderboard';
 import { getNewYorkDateString } from '@/game/puzzleGenerator';
 
 export const dynamic = 'force-dynamic';
@@ -16,9 +18,14 @@ function isValidNyDateString(value: string | null): value is string {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const dateParam = url.searchParams.get('date');
+  const modeParam = url.searchParams.get('mode');
   if (!isValidNyDateString(dateParam)) {
     return jsonError(400, 'INVALID_DATE', 'Missing or invalid date.');
   }
+  if (modeParam !== null && modeParam !== '' && !isResultMode(modeParam)) {
+    return jsonError(400, 'INVALID_MODE', 'Invalid mode.');
+  }
+  const mode: ResultMode = isResultMode(modeParam) ? modeParam : 'classic';
 
   // Hall of Fame only shows yesterday and earlier - never today
   const todayNy = getNewYorkDateString();
@@ -28,13 +35,30 @@ export async function GET(request: Request) {
 
   try {
     const publicEnv = process.env.NEXT_PUBLIC_ENV;
-    if (publicEnv && publicEnv !== 'prod') {
+    if (publicEnv === 'dev' || publicEnv === 'dev-test') {
       await ensureDevSystemSeeded();
     }
 
     await ensureDbSchema();
     const pool = getDbPool();
     const userId = await getSessionUserId(request);
+
+    if (mode === 'trail') {
+      const rows = await getTrailPodium({ date: dateParam, board: 'fastest' });
+      const podium = rows.map((row) => ({
+        rank: row.rank,
+        displayName: row.displayName,
+        timeMs: row.activeTimeMs,
+        activeTimeMs: row.activeTimeMs,
+        moveCount: row.moveCount,
+        par: row.par,
+        cleanPar: row.cleanPar,
+        characterId: row.characterId,
+        skinId: row.skinId,
+        isMe: userId ? row.userId === userId : undefined,
+      }));
+      return NextResponse.json({ date: dateParam, mode, podium }, { headers: { 'Cache-Control': 'no-store' } });
+    }
 
     const res = await pool.query<{
       rank: number;
@@ -62,9 +86,9 @@ export async function GET(request: Request) {
       isMe: userId ? row.user_id === userId : undefined,
     }));
 
-    return NextResponse.json({ date: dateParam, podium }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ date: dateParam, mode, podium }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to load Hall of Fame';
-    return jsonError(500, 'HALL_OF_FAME_FAILED', message);
+    console.error('[hall-of-fame/podium] failed', err);
+    return jsonError(500, 'HALL_OF_FAME_FAILED', 'Failed to load Hall of Fame.');
   }
 }

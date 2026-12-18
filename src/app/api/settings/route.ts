@@ -48,7 +48,7 @@ export async function PATCH(request: Request) {
     }
     return res;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to update settings';
-    return jsonError(500, 'SETTINGS_FAILED', message);
+    console.error('[settings] failed', err);
+    return jsonError(500, 'SETTINGS_FAILED', 'Failed to update settings.');
   }
 }

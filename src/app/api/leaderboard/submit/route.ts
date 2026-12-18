@@ -77,7 +77,7 @@ export async function POST(request: Request) {
     const dailyRes = await pool.query<{ completed: boolean; time_ms: number | null; attempts_used: number | null }>(
       `select completed, time_ms, attempts_used
        from daily_results
-       where user_id=$1 and date=$2::date`,
+       where user_id=$1 and date=$2::date and mode='classic' and is_recent = false`,
       [me.userId, body.date]
     );
 

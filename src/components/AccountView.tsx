@@ -10,6 +10,7 @@ import { getAllSkinsForViewer, isSkinUnlockedForViewer, SkinTier, type SkinViewe
 import { getCharacterById } from '@/lib/characters';
 import { emitGameEvent } from '@/game/events';
 import { getNewYorkDateString } from '@/game/puzzleGenerator';
+import type { GameMode } from '@/game/types';
 import { formatTime, getGuestHistoryForAccountImport, setStorageScope } from '@/utils/storage';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import CharacterIcon from './CharacterIcon';
@@ -95,8 +96,8 @@ function computeLocalAccountStats(history: ReturnType<typeof getGuestHistoryForA
   return { playedStreak, winStreak, totalPlayed, totalWins, avgSolveTimeMs };
 }
 
-function AccountView() {
-  const cachedMe = useMemo(() => readCachedMe(), []);
+function AccountView({ mode = 'trail' }: { mode?: GameMode }) {
+  const cachedMe = useMemo(() => readCachedMe(mode), [mode]);
   const [meState, setMeState] = useState<LoadState<Awaited<ReturnType<typeof api.me>>>>(
     cachedMe ? { status: 'loaded', data: cachedMe } : { status: 'loading' }
   );
@@ -146,7 +147,10 @@ function AccountView() {
 
 
   const me = meState.status === 'loaded' ? meState.data : null;
-  const localHistory = useMemo(() => getGuestHistoryForAccountImport(), []);
+  const localHistory = useMemo(
+    () => getGuestHistoryForAccountImport().filter((row) => (row.mode ?? 'classic') === mode),
+    [mode]
+  );
   const localStats = useMemo(() => computeLocalAccountStats(localHistory), [localHistory]);
   const stats = me?.stats ?? localStats;
   const profile = me?.mode === 'user' ? (me.profile ?? { characterId: 'default', skinId: 'default' }) : { characterId: 'default', skinId: 'default' };
@@ -174,19 +178,19 @@ function AccountView() {
       setMeState({ status: 'loading' });
     }
     try {
-      const me = force ? await fetchMeFresh() : await cachedApi.me();
+      const me = force ? await fetchMeFresh(mode) : await cachedApi.me(mode);
       setMeState({ status: 'loaded', data: me });
       return me;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load account';
-      setMeState({ status: 'error', message });
+      console.warn('[account] failed to load account', err);
+      setMeState({ status: 'error', message: 'Could not load your account. Please try again.' });
       return null;
     }
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     refreshMe(!!cachedMe);
-  }, [refreshMe, cachedMe]);
+  }, [refreshMe, cachedMe, mode]);
 
   useEffect(() => {
     if (meState.status !== 'loaded') return;
@@ -370,9 +374,9 @@ function AccountView() {
       await refreshMe(true, true);
       window.setTimeout(() => setNameStatus('idle'), 1500);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to update name';
+      console.warn('[account] failed to update name', err);
       setNameStatus('error');
-      setNameError(message);
+      setNameError('Could not update your name. Please try again.');
     }
   }, [isSignedIn, nameDraft, refreshMe]);
 
@@ -411,7 +415,7 @@ function AccountView() {
 
   const applyProfile = useCallback(
     async (changes: { skinId?: string; characterId?: string }) => {
-      const me = readCachedMe();
+      const me = readCachedMe(mode);
       if (!me) return;
       if (me.mode !== 'user') return;
 
@@ -435,7 +439,7 @@ function AccountView() {
         // ignore
       }
     },
-    [refreshMe, skinViewer],
+    [mode, refreshMe, skinViewer],
   );
 
   // Scroll to a specific skin index with smooth animation

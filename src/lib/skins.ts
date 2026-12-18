@@ -21,7 +21,7 @@ export function isSkinDisabled(id: string | null | undefined): boolean {
 
 const SKINS: readonly SkinCatalogEntry[] = [
   // Guest (default only)
-  { id: 'default', name: 'Classic', face: '#ff4d4d', edge: '#cc0000', minTier: 'guest' },
+  { id: 'default', name: 'Original', face: '#ff4d4d', edge: '#cc0000', minTier: 'guest' },
 
   // Signed-in free (account tier)
   { id: 'mustard', name: 'Mustard', face: '#ffdb58', edge: '#daa520', minTier: 'account' },

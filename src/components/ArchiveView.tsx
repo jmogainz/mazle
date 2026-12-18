@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { api } from '@/lib/api';
 import { cachedApi, fetchMeFresh, readCachedMe, readCachedArchiveDays, getCachedArchiveDays } from '@/lib/api/cached';
-import { LAUNCH_DATE_NY, getPuzzleNumber } from '@/game/puzzleGenerator';
+import { LAUNCH_DATE_NY, getPuzzleNumber, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
+import type { GameMode } from '@/game/types';
 import { formatTime, getPlayerStats, getStorageScope, setStorageScope } from '@/utils/storage';
 import {
   addDays,
@@ -48,12 +49,13 @@ function monthIdToDate(monthId: string, day: number): string {
 type ArchiveViewProps = {
   presentation?: 'overlay' | 'page';
   initialTodayNy: string;
+  mode?: GameMode;
   onClose?: () => void;
 };
 
 const ARCHIVE_VIEW_MODE_KEY = 'mazle_archive_view_mode_v1';
 
-function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: ArchiveViewProps) {
+function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail', onClose }: ArchiveViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -74,7 +76,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: Arch
   }, [requestedDate, yesterdayNy]);
 
   const [monthId, setMonthId] = useState(initialMonthId);
-  const cachedMe = useMemo(() => readCachedMe(), []);
+  const cachedMe = useMemo(() => readCachedMe(mode), [mode]);
   const [meState, setMeState] = useState<LoadState<Awaited<ReturnType<typeof api.me>>>>(
     cachedMe ? { status: 'loaded', data: cachedMe } : { status: 'loading' }
   );
@@ -86,8 +88,14 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: Arch
   const [selectedPlanId, setSelectedPlanId] = useState<'monthly' | 'lifetime' | null>(null);
   const [signInExpanded, setSignInExpanded] = useState(false);
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
-  const [localStats, setLocalStats] = useState(() => getPlayerStats());
-  const localHistoryByDate = useMemo(() => new Map(localStats.history.map((h) => [h.date, h])), [localStats]);
+  const [localStats, setLocalStats] = useState(() => getPlayerStats(undefined, undefined, mode));
+  const [serverHistoryByDate, setServerHistoryByDate] = useState<Map<string, ReturnType<typeof getPlayerStats>['history'][number]>>(new Map());
+  const localHistoryByDate = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getPlayerStats>['history'][number]>();
+    for (const [date, entry] of serverHistoryByDate) map.set(date, entry);
+    for (const entry of localStats.history) map.set(entry.date, entry);
+    return map;
+  }, [localStats, serverHistoryByDate]);
 
   // Use cached entitlements immediately so entitled users never see locks
   const entitled = meState.status === 'loaded'
@@ -103,42 +111,68 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: Arch
       setMeState({ status: 'loading' });
     }
     try {
-      const me = force ? await fetchMeFresh() : await cachedApi.me();
+      const me = force ? await fetchMeFresh(mode) : await cachedApi.me(mode);
       setMeState({ status: 'loaded', data: me });
       return me;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load account';
-      setMeState({ status: 'error', message });
+      console.warn('[archive] failed to load account', err);
+      setMeState({ status: 'error', message: 'Could not load your account. Please try again.' });
       return null;
     }
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     refreshMe(!!cachedMe);
-  }, [refreshMe, cachedMe]);
+  }, [refreshMe, cachedMe, mode]);
 
   useEffect(() => {
     let cancelled = false;
     cachedApi
-      .me()
+      .me(mode)
       .then((me) => {
         const scope = me?.mode === 'user' && me.userId ? `user:${me.userId}` : 'guest';
         setStorageScope(scope);
         if (!cancelled) {
-          setLocalStats(getPlayerStats(scope));
+          setLocalStats(getPlayerStats(scope, undefined, mode));
+        }
+        if (!cancelled && me?.mode === 'user') {
+          api
+            .resultsHistory(mode)
+            .then((res) => {
+              if (cancelled) return;
+              const map = new Map<string, ReturnType<typeof getPlayerStats>['history'][number]>();
+              for (const row of res.history) {
+                if (!row?.date) continue;
+                map.set(row.date, {
+                  date: row.date,
+                  mode: row.mode ?? mode,
+                  completed: row.completed,
+                  timeMs: row.timeMs ?? 0,
+                  moveCount: row.moveCount ?? 0,
+                  puzzleNumber: getPuzzleNumberFromNyDateString(row.date),
+                  optimalMoves: row.par ?? undefined,
+                  par: row.par ?? undefined,
+                  cleanPar: row.cleanPar ?? undefined,
+                  attemptsUsed: row.attemptsUsed ?? undefined,
+                  isRecent: row.isRecent,
+                });
+              }
+              setServerHistoryByDate(map);
+            })
+            .catch(() => { if (!cancelled) setServerHistoryByDate(new Map()); });
         }
       })
       .catch(() => {
         const fallbackScope = getStorageScope();
         setStorageScope(fallbackScope);
         if (!cancelled) {
-          setLocalStats(getPlayerStats(fallbackScope));
+          setLocalStats(getPlayerStats(fallbackScope, undefined, mode));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     if (!requestedDate) return;
@@ -170,8 +204,8 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: Arch
     getCachedArchiveDays(from, to)
       .then((data) => setDaysState({ status: 'loaded', data }))
       .catch((err) => {
-        const message = err instanceof Error ? err.message : 'Failed to load archive';
-        setDaysState({ status: 'error', message });
+        console.warn('[archive] failed to load archive days', err);
+        setDaysState({ status: 'error', message: 'Could not load the archive. Please try again.' });
       });
   }, [monthId, yesterdayNy]);
 
@@ -184,8 +218,8 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: Arch
         setOfferState({ status: 'loaded', data: offer });
       })
       .catch((err) => {
-        const message = err instanceof Error ? err.message : 'Failed to load price';
-        setOfferState({ status: 'error', message });
+        console.warn('[archive] failed to load offer', err);
+        setOfferState({ status: 'error', message: 'Could not load pricing. Please try again later.' });
       });
   }, [entitled]);
 
@@ -208,7 +242,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, onClose }: Arch
       let delayMs = 250;
 
       while (!cancelled && Date.now() - startedAt < 15_000) {
-        const me = await fetchMeFresh().catch(() => null);
+        const me = await fetchMeFresh(mode).catch(() => null);
         if (me) {
           setMeState({ status: 'loaded', data: me });
           if (me.entitlements.archiveAccess) {

@@ -2,18 +2,28 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { MapType } from '@/game/types';
+import { GameMode, MapType } from '@/game/types';
 import { formatTime } from '@/utils/storage';
 import { api } from '@/lib/api';
 import { DEFAULT_LIVES } from '@/constants/game';
 import styles from './ShareCard.module.css';
 
+export interface ShareCardTrailResult {
+  activeTimeMs: number;
+  moveCount: number;
+  par: number;
+  cleanPar?: boolean;
+}
+
 interface ShareCardProps {
   puzzleNumber: number;
   puzzleLabel?: string;
+  shareUrl?: string;
   analyticsDate?: string; // NY date for daily analytics (omit for non-daily shares)
   timeMs: number;
   optimalMoves: number;
+  mode?: GameMode;
+  trailResult?: ShareCardTrailResult | null;
   failed?: boolean;
   attempts?: any[]; // Keep flexible for now
   maxLives?: number; // Dynamic lives count (default 3)
@@ -117,9 +127,12 @@ function fallbackCopyToClipboard(text: string): boolean {
 export default function ShareCard({
   puzzleNumber,
   puzzleLabel,
+  shareUrl,
   analyticsDate,
   timeMs,
   optimalMoves,
+  mode = 'classic',
+  trailResult = null,
   failed = false,
   attempts = [],
   maxLives = DEFAULT_LIVES,
@@ -138,6 +151,36 @@ export default function ShareCard({
   const [feedbackRating, setFeedbackRating] = useState<number | null>(null);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
   const [feedbackState, setFeedbackState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+
+  const isTrail = mode === 'trail' || !!trailResult;
+  const effectiveFailed = isTrail ? false : failed;
+  const trailActiveTimeMs = Math.max(
+    0,
+    Math.round(
+      typeof trailResult?.activeTimeMs === 'number' && Number.isFinite(trailResult.activeTimeMs)
+        ? trailResult.activeTimeMs
+        : timeMs
+    )
+  );
+  const trailMoves = Math.max(
+    1,
+    Math.round(
+      typeof trailResult?.moveCount === 'number' && Number.isFinite(trailResult.moveCount)
+        ? trailResult.moveCount
+        : 0
+    )
+  );
+  const trailPar = Math.max(
+    1,
+    Math.round(
+      typeof trailResult?.par === 'number' && Number.isFinite(trailResult.par)
+        ? trailResult.par
+        : optimalMoves || 10
+    )
+  );
+  const trailCleanPar = trailResult?.cleanPar ?? (trailMoves === trailPar);
+  const trailOverPar = Math.max(0, trailMoves - trailPar);
+  const effectiveTimeMs = isTrail ? trailActiveTimeMs : timeMs;
 
   const displayLabel = puzzleLabel ?? `#${puzzleNumber}`;
   const mapEmoji = mapType != null ? getMapEmoji(mapType) : '';
@@ -253,7 +296,22 @@ export default function ShareCard({
     : Math.min(maxLives, Math.max(1, attempts.length + 1));
   const scoreText = failed ? `X/${maxLives}` : `${attemptsUsedForScore}/${maxLives}`;
   const shareTitle = mapEmoji ? `Mazle ${displayLabel} ${mapEmoji}` : `Mazle ${displayLabel}`;
-  const shareText = `${shareTitle}\n\n${generateProgressBlocks()}\n\n${formatTime(timeMs)} • ${scoreText}\nmazle.io`;
+  const trailShareStats = trailCleanPar
+    ? `${trailMoves} moves · Par ${trailPar} · Clean`
+    : `${trailMoves} moves · +${trailOverPar} · Par ${trailPar}`;
+  const resolvedShareUrl = (() => {
+    const trimmed = shareUrl?.trim();
+    if (trimmed) return trimmed;
+    if (typeof window !== 'undefined') {
+      const current = new URL(window.location.href);
+      if (current.searchParams.has('seed')) return current.toString();
+      return current.origin;
+    }
+    return 'https://mazle.io';
+  })();
+  const shareText = isTrail
+    ? `${shareTitle}\n${formatTime(trailActiveTimeMs)} · ${trailShareStats}\n${resolvedShareUrl}`
+    : `${shareTitle}\n\n${generateProgressBlocks()}\n\n${formatTime(timeMs)} • ${scoreText}\n${resolvedShareUrl}`;
 
   // Calculate max blocks for progress bar visualization
   const maxBlocks = Math.max(safeOptimalMoves, 1);
@@ -313,7 +371,7 @@ export default function ShareCard({
           text: shareText,
         });
         if (analyticsDate) {
-          api.analyticsShare({ date: analyticsDate, kind: 'native' }).catch(() => null);
+          api.analyticsShare({ date: analyticsDate, kind: 'native', mode: isTrail ? 'trail' : 'classic' }).catch(() => null);
         }
         setShareState('idle');
         return; // Native share succeeded, no need to show copied state
@@ -330,7 +388,7 @@ export default function ShareCard({
     const success = await handleCopy();
     if (success) {
       if (analyticsDate) {
-        api.analyticsShare({ date: analyticsDate, kind: 'copy' }).catch(() => null);
+        api.analyticsShare({ date: analyticsDate, kind: 'copy', mode: isTrail ? 'trail' : 'classic' }).catch(() => null);
       }
       setShareState('copied');
       setTimeout(() => setShareState('idle'), 2500);
@@ -352,13 +410,14 @@ export default function ShareCard({
         body: JSON.stringify({
           message: feedbackText.trim(),
           puzzleLabel: `Mazle ${displayLabel}`,
-          failed,
-              attempts: failed ? attempts.length : attempts.length + 1,
-              timeMs,
-              optimalMoves: safeOptimalMoves,
-              attemptScores: attempts.map((a: any) => resolveAttemptProgress(a)),
-              rating: feedbackRating,
-            }),
+          failed: effectiveFailed,
+          attempts: isTrail ? 1 : (failed ? attempts.length : attempts.length + 1),
+          timeMs: effectiveTimeMs,
+          optimalMoves: isTrail ? trailPar : safeOptimalMoves,
+          attemptScores: attempts.map((a: any) => resolveAttemptProgress(a)),
+          ...(isTrail ? { moveCount: trailMoves, par: trailPar, cleanPar: trailCleanPar } : {}),
+          rating: feedbackRating,
+        }),
       });
 
       if (response.ok) {
@@ -404,9 +463,9 @@ export default function ShareCard({
   };
 
   return (
-    <div className={inline ? styles.inlineContainer : styles.overlay} onClick={!inline ? onClose : undefined}>
+    <div className={inline ? styles.inlineContainer : styles.overlay} onClick={!inline ? onClose : undefined} aria-label={isTrail ? 'Result' : undefined}>
       <div
-        className={`${styles.card} ${failed ? styles.cardFailed : styles.cardSuccess} ${inline ? styles.cardInline : ''}`}
+        className={`${styles.card} ${effectiveFailed ? styles.cardFailed : styles.cardSuccess} ${inline ? styles.cardInline : ''}`}
         onClick={(e) => e.stopPropagation()}
       >
         {!inline && (
@@ -416,7 +475,7 @@ export default function ShareCard({
         )}
 
         <div className={styles.header}>
-          {failed ? (
+          {effectiveFailed ? (
             <Image
               src="/assets/images/dead_character.svg"
               alt="Game Over"
@@ -474,18 +533,18 @@ export default function ShareCard({
               </svg>
             </div>
           )}
-          <h2 className={styles.title}>{failed ? 'Game Over' : 'Victory'}</h2>
+          <h2 className={styles.title}>{effectiveFailed ? 'Game Over' : 'Victory'}</h2>
           <span className={styles.puzzleNumber}>
             {mapEmoji ? `${mapEmoji} ` : ''}Mazle {displayLabel}
           </span>
         </div>
 
         <div className={styles.mainStat}>
-          <span className={styles.mainStatValue}>{formatTime(timeMs)}</span>
+          <span className={styles.mainStatValue}>{formatTime(effectiveTimeMs)}</span>
           <span className={styles.mainStatLabel}>TOTAL TIME</span>
         </div>
 
-        {failed && (
+        {effectiveFailed && (
           <div className={styles.subStat}>
             <span>
               Best Attempt: {bestAttempt}/{safeOptimalMoves} moves
@@ -493,6 +552,29 @@ export default function ShareCard({
           </div>
         )}
 
+        {isTrail ? (
+          <div className={styles.trailStatsSection} data-testid="trail-result-stats">
+            <div className={styles.trailStat}>
+              <span className={styles.trailStatValue} data-testid="trail-result-moves">{trailMoves}</span>
+              <span className={styles.trailStatLabel}>Moves</span>
+            </div>
+            <div className={styles.trailStat}>
+              <span className={styles.trailStatValue} data-testid="trail-result-par">{trailPar}</span>
+              <span className={styles.trailStatLabel}>Par</span>
+            </div>
+            <div className={styles.trailGrade}>
+              {trailCleanPar ? (
+                <span className={styles.trailCleanBadge} data-testid="trail-clean-par">
+                  Par {trailPar} · Clean
+                </span>
+              ) : (
+                <span className={styles.trailOverPar} data-testid="trail-over-par">
+                  +{trailOverPar} over par
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
         <div className={styles.progressSection}>
           <div className={styles.progressHeader}>Attempts</div>
           <div className={styles.progressList}>
@@ -517,6 +599,7 @@ export default function ShareCard({
             ))}
           </div>
         </div>
+        )}
 
         {/* Share & Feedback Section */}
         <div className={styles.shareSection}>

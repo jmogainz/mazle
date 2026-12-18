@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import type { CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { Header, GameUI, ShareCard, StatsModal, HelpModal, ErrorBoundary, Loader, DevTools, AdSlot, RecentPuzzlesModal } from '@/components';
@@ -23,6 +24,7 @@ import type { ResultsAttempt } from '@/lib/api/types';
 import { cachedApi, fetchMeFresh, invalidateMeCache, prefetchAccount, prefetchArchiveDays, prefetchHallOfFame, prefetchLeaderboard, readCachedMe } from '@/lib/api/cached';
 import { addDays } from '@/lib/date';
 import { getPrefs } from '@/lib/prefs';
+import { clearLegacyPlayModePreference, readDevPlayMode, writeDevPlayMode, IS_DEV_PLAY_MODE_ENV } from '@/lib/playMode';
 import {
   CHEAT_TIMEOUT_MS,
   CHEAT_CODE_LENGTH,
@@ -56,26 +58,37 @@ import {
 } from '@/game';
 import {
   getPlayerStats,
+  getAllPlayerStats,
   mergePlayerStats,
   savePlayerStats,
   saveTodaysResult,
+  saveTodaysResultForMode,
   saveHistoricalResult,
   upsertTodaysResult,
+  upsertTodaysResultForMode,
   getTodaysResult,
+  getTodaysResultForMode,
   getStorageScope,
   getCachedPuzzle,
   cachePuzzle,
   saveInProgressState,
+  saveTrailInProgressState,
   getInProgressState,
   getAnyInProgressState,
   clearInProgressState,
   markRecentPuzzlePlayed,
   recordLeaderboardRank,
+  recordTrailLeaderboardRanks,
   setTodaysResultForDev,
   setStorageScope,
+  getTodaysTrailResult,
+  saveTodaysTrailResult,
+  toTrailResult,
+  clearTrailInProgressState,
 } from '@/utils/storage';
 import { useAdConsent } from '@/utils/consent';
-import type { PlayerStats, DailyStats, GameState, Direction, Position, HintMode } from '@/game/types';
+import { buildMazeMaskDataUrl } from '@/utils/mazeMask';
+import type { PlayerStats, DailyStats, GameState, Direction, Position, HintMode, GameMode, TrailResult } from '@/game/types';
 import type { GameControls } from '@/game/PhaserGame';
 import { useGlobalSwipeMoves } from '@/game/useGlobalSwipeMoves';
 import { formatTime } from '@/utils/storage';
@@ -112,11 +125,16 @@ const GUEST_IMPORT_OWNER_KEY = 'mazle_guest_history_owner_user_v1';
 
 type ServerDailyResult = {
   date: string;
+  mode?: GameMode;
   completed: boolean;
   timeMs: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
   attemptsUsed: number | null;
   attemptScores?: number[] | null;
   attempts?: ResultsAttempt[] | null;
+  isRecent?: boolean;
 };
 
 function readGuestOwner(): string | null {
@@ -176,10 +194,31 @@ function getAttemptScores(attempts: any[] | undefined): number[] | null {
   return attempts.map(resolveAttemptScore);
 }
 
-function buildDailyStatsFromServer(result: ServerDailyResult): DailyStats {
+function buildDailyStatsFromServer(result: ServerDailyResult, fallbackMode: GameMode = 'classic'): DailyStats {
+  const mode: GameMode = result.mode === 'trail' ? 'trail' : result.mode === 'classic' ? 'classic' : fallbackMode;
+  const timeMs = typeof result.timeMs === 'number' && Number.isFinite(result.timeMs) ? Math.max(0, Math.round(result.timeMs)) : 0;
+  const puzzleNumber = getPuzzleNumberFromNyDateString(result.date);
+
+  if (mode === 'trail') {
+    const rawMoveCount = typeof result.moveCount === 'number' && Number.isFinite(result.moveCount) ? Math.max(1, Math.round(result.moveCount)) : 0;
+    const rawPar = typeof result.par === 'number' && Number.isFinite(result.par) ? Math.max(1, Math.round(result.par)) : 0;
+    return {
+      date: result.date,
+      mode: 'trail',
+      completed: true,
+      isRecent: result.isRecent,
+      timeMs,
+      moveCount: rawMoveCount,
+      puzzleNumber,
+      optimalMoves: rawPar || undefined,
+      par: rawPar || undefined,
+      cleanPar: result.cleanPar ?? (rawMoveCount > 0 && rawPar > 0 ? rawMoveCount === rawPar : undefined),
+      attemptsUsed: undefined,
+    };
+  }
+
   const completed = !!result.completed;
   const attemptsUsed = typeof result.attemptsUsed === 'number' ? result.attemptsUsed : undefined;
-  const timeMs = typeof result.timeMs === 'number' && Number.isFinite(result.timeMs) ? result.timeMs : 0;
   const serverAttempts =
     Array.isArray(result.attempts) && result.attempts.length > 0
       ? result.attempts.map((attempt) => ({
@@ -202,21 +241,45 @@ function buildDailyStatsFromServer(result: ServerDailyResult): DailyStats {
       : null;
   return {
     date: result.date,
+    mode: 'classic',
     completed,
     failed: !completed,
     timeMs,
     moveCount: 0,
-    puzzleNumber: getPuzzleNumberFromNyDateString(result.date),
+    puzzleNumber,
     attemptsUsed,
     attempts: serverAttempts ?? attemptsFromScores ?? buildPlaceholderAttempts(attemptsUsed),
   };
 }
 
-function mergeServerResultIntoLocal(server: ServerDailyResult, local: DailyStats | null): DailyStats {
-  const base = buildDailyStatsFromServer(server);
+function mergeServerResultIntoLocal(server: ServerDailyResult, local: DailyStats | null, fallbackMode: GameMode = 'classic'): DailyStats {
+  const base = buildDailyStatsFromServer(server, fallbackMode);
   if (!local || local.date !== server.date) return base;
 
   const next: DailyStats = { ...base };
+  if (base.mode === 'trail') {
+    if (!next.moveCount && typeof local.moveCount === 'number' && local.moveCount > 0) {
+      next.moveCount = local.moveCount;
+    }
+    const localPar = local.par ?? local.optimalMoves;
+    if (!next.par && typeof localPar === 'number' && localPar > 0) {
+      next.par = localPar;
+      next.optimalMoves = localPar;
+    }
+    if (next.cleanPar == null) {
+      next.cleanPar = local.cleanPar ?? (next.moveCount > 0 && (next.par ?? 0) > 0 ? next.moveCount === next.par : undefined);
+    }
+    if (!next.seed && local.seed) next.seed = local.seed;
+    if (!next.leaderboardRanks && local.leaderboardRanks) next.leaderboardRanks = local.leaderboardRanks;
+    if (next.timeMs <= 0 && typeof local.timeMs === 'number' && Number.isFinite(local.timeMs) && local.timeMs > 0) {
+      next.timeMs = local.timeMs;
+    }
+    if (typeof local.puzzleNumber === 'number' && Number.isFinite(local.puzzleNumber) && local.puzzleNumber > 0) {
+      next.puzzleNumber = local.puzzleNumber;
+    }
+    return next;
+  }
+
   if (typeof local.puzzleNumber === 'number' && Number.isFinite(local.puzzleNumber)) {
     next.puzzleNumber = local.puzzleNumber;
   }
@@ -225,6 +288,9 @@ function mergeServerResultIntoLocal(server: ServerDailyResult, local: DailyStats
   }
   if (typeof local.optimalMoves === 'number' && Number.isFinite(local.optimalMoves) && local.optimalMoves > 0) {
     next.optimalMoves = local.optimalMoves;
+  }
+  if (typeof local.par === 'number' && Number.isFinite(local.par) && local.par > 0) {
+    next.par = local.par;
   }
 
   const serverHasAttempts = Array.isArray(base.attempts) && base.attempts.length > 0;
@@ -239,8 +305,64 @@ function mergeServerResultIntoLocal(server: ServerDailyResult, local: DailyStats
   if (next.attemptsUsed == null && typeof local.attemptsUsed === 'number') {
     next.attemptsUsed = local.attemptsUsed;
   }
+  if (local.leaderboardRank != null && next.leaderboardRank == null) {
+    next.leaderboardRank = local.leaderboardRank;
+  }
 
   return next;
+}
+
+function ResultCharacter({ completed }: { completed: boolean }) {
+  if (!completed) {
+    return (
+      <svg viewBox="0 0 64 64" className={styles.previousResultCharacterSvg}>
+        <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
+        <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
+        <path d="M22 20 L30 28 M30 20 L22 28" stroke="white" strokeWidth="3" strokeLinecap="round" />
+        <path d="M34 20 L42 28 M42 20 L34 28" stroke="white" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 -16 64 80" className={styles.previousResultCharacterSvg}>
+      {/* Shadow */}
+      <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
+      {/* Body */}
+      <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
+      {/* Eyes */}
+      <circle cx="26" cy="24" r="6" fill="white" />
+      <circle cx="38" cy="24" r="6" fill="white" />
+      {/* Pupils */}
+      <circle cx="28" cy="24" r="3" fill="black" />
+      <circle cx="40" cy="24" r="3" fill="black" />
+      {/* Crown */}
+      <g className={styles.crownGroup}>
+        <path
+          d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
+          fill="#FFE082"
+          stroke="#FFE082"
+          strokeWidth="8"
+          strokeLinejoin="round"
+          transform="translate(0, -6)"
+          className={styles.crownGlow}
+          filter="url(#softGlowOverlay)"
+        />
+        <path
+          d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
+          fill="#FFD700"
+          stroke="#DAA520"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+          transform="translate(0, -6)"
+        />
+      </g>
+      <defs>
+        <filter id="softGlowOverlay" x="-100%" y="-100%" width="300%" height="300%">
+          <feGaussianBlur stdDeviation="6" result="coloredBlur" />
+        </filter>
+      </defs>
+    </svg>
+  );
 }
 
 // Dynamic import for Phaser (client-side only)
@@ -255,6 +377,39 @@ const _DEVTOOLS_BUILD_FLAG =
 
 const LEADERBOARD_LIMIT = 200;
 const UI_DEV_CODE = 'uiuiuiui';
+
+function isDateSeedString(seed: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(seed.trim());
+}
+
+function readSeedParamFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('seed');
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120) return null;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function buildShareUrl(seed: string): string {
+  const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://mazle.io';
+  const trimmed = seed.trim();
+  return trimmed ? `${origin}/?seed=${encodeURIComponent(trimmed)}` : origin;
+}
+
+function clearSeedParamFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('seed')) return;
+  url.searchParams.delete('seed');
+  const next = `${url.pathname}${url.search ? url.search : ''}${url.hash}`;
+  window.history.replaceState(null, '', next);
+}
+
+function formatSeedLabel(seed: string): string {
+  return `SEED ${seed.length > 18 ? `${seed.slice(0, 18)}…` : seed}`;
+}
 const IS_UI_DEV_ENV = process.env.NEXT_PUBLIC_ENV === 'dev' || process.env.NEXT_PUBLIC_ENV === 'dev-test';
 
 const IS_PROD = process.env.NEXT_PUBLIC_ENV === 'prod';
@@ -272,15 +427,19 @@ export default function Home() {
   const [puzzle, setPuzzle] = useState<PuzzleData | null>(null);
   const [puzzleNumber, setPuzzleNumber] = useState(0);
   const [puzzleLabel, setPuzzleLabel] = useState<string | null>(null);
-  const [puzzleMode, setPuzzleMode] = useState<'daily' | 'recent'>('daily');
+  const [puzzleMode, setPuzzleMode] = useState<'daily' | 'recent' | 'seed'>('daily');
   const [recentDate, setRecentDate] = useState<string | null>(null);
+  const [playMode, setPlayMode] = useState<GameMode>('classic');
+  const [trailResult, setTrailResult] = useState<TrailResult | null>(null);
+  const [trailRunResult, setTrailRunResult] = useState<TrailResult | null>(null);
+  const isScoredDaily = puzzleMode === 'daily' && !puzzleLabel;
   const [activeSeed, setActiveSeed] = useState('');
   const [seedInput, setSeedInput] = useState('');
   const [renderKey, setRenderKey] = useState(0);
   const [stats, setStats] = useState<PlayerStats | null>(null);
-  const [statsMe, setStatsMe] = useState<StatsModalMeData | null>(() => readCachedMe() as StatsModalMeData | null);
+  const [statsMe, setStatsMe] = useState<StatsModalMeData | null>(() => readCachedMe(playMode) as StatsModalMeData | null);
   const [statsAccountHistory, setStatsAccountHistory] = useState<StatsHistoryEntry[] | null>(null);
-  const [accountMe, setAccountMe] = useState<Awaited<ReturnType<typeof cachedApi.me>> | null>(() => readCachedMe());
+  const [accountMe, setAccountMe] = useState<Awaited<ReturnType<typeof cachedApi.me>> | null>(() => readCachedMe(playMode));
   const [showShareCard, setShowShareCard] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -314,6 +473,7 @@ export default function Home() {
   const [initialStats, setInitialStats] = useState<{
     lives?: number;
     currentAttemptMoves?: number;
+    moveCount?: number;
     elapsedTimeMs?: number;
     penaltyTimeMs?: number;
     maxLives?: number;
@@ -339,6 +499,12 @@ export default function Home() {
   const adBottomRef = useRef<HTMLDivElement | null>(null);
   const adsReadyTimeoutRef = useRef<number | null>(null);
   const adTimeoutsRef = useRef<{ top?: number; bottom?: number }>({});
+  const lifeFlashTimerRef = useRef<number | null>(null);
+  const solutionRevealKeyRef = useRef('');
+  const deadFiguresShownRef = useRef(false);
+  const pendingFailedCompletionRef = useRef<{ result: { moveCount: number; timeMs: number; optimalMoves: number; failed?: boolean; attempts?: any[] } } | null>(null);
+  const penaltySettledRef = useRef(false);
+  const penaltyFallbackTimerRef = useRef<number | null>(null);
   const hintsPrefLoadedRef = useRef(false);
   const tapTimestampsRef = useRef<number[]>([]);
   const lastDevToolsTouchTsRef = useRef<number>(0);
@@ -346,8 +512,13 @@ export default function Home() {
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const pendingRestoreRef = useRef<Parameters<GameControls['restoreState']>[0] | null>(null);
   const pendingRecentLoadRef = useRef<string | null>(null);
-  const puzzleModeRef = useRef<'daily' | 'recent'>('daily');
+  const pendingUrlSeedRef = useRef<string | null>(null);
+  const pendingUrlDateRef = useRef<string | null>(null);
+  const puzzleModeRef = useRef<'daily' | 'recent' | 'seed'>('daily');
   const recentDateRef = useRef<string | null>(null);
+  const playModeRef = useRef<GameMode>('classic');
+  const puzzleRef = useRef<PuzzleData | null>(null);
+  const puzzleNumberRef = useRef(0);
   const hintsEnabledRef = useRef(hintsEnabled);
   const hintModeRef = useRef(hintMode);
   const devMaxLivesRef = useRef(devMaxLives);
@@ -360,17 +531,149 @@ export default function Home() {
   const [reviewAttemptIndex, setReviewAttemptIndex] = useState<number | null>(null);
   const [showReplayButton, setShowReplayButton] = useState(false);
   const [analysisAnimationComplete, setAnalysisAnimationComplete] = useState(false);
+  const [solutionShown, setSolutionShown] = useState(false);
+  const [mazeMaskUrl, setMazeMaskUrl] = useState<string | null>(null);
   const [replayHeld, setReplayHeld] = useState(false);
   const replayHeldTimer = useRef<number>(0);
   const [tapToPlayHeld, setTapToPlayHeld] = useState(false);
   const tapToPlayHeldTimer = useRef<number>(0);
   const [isIdentityChecked, setIsIdentityChecked] = useState(false);
   const identitySyncEpochRef = useRef(0);
+  const trailSubmitKeysRef = useRef<Set<string>>(new Set());
+  const classicSubmitKeysRef = useRef<Set<string>>(new Set());
+
+  const solutionRevealKey = useMemo(() => {
+    if (playMode !== 'classic') return '';
+    const seed = activeSeed || (puzzleMode === 'daily' ? todayNy : recentDate) || `p${puzzleNumber}`;
+    return `mazle_solution_shown_v2:${seed}:${getStorageScope()}`;
+  }, [playMode, puzzleMode, todayNy, activeSeed, recentDate, puzzleNumber, accountMe?.userId]);
+
+  useEffect(() => {
+    solutionRevealKeyRef.current = solutionRevealKey;
+  }, [solutionRevealKey]);
+
+  const hasPersistedSolutionShown = useCallback(() => {
+    const key = solutionRevealKeyRef.current;
+    if (!key) return false;
+    try {
+      return localStorage.getItem(key) === 'true';
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const markSolutionShown = useCallback(() => {
+    setSolutionShown(true);
+    const key = solutionRevealKeyRef.current;
+    if (!key) return;
+    try {
+      localStorage.setItem(key, 'true');
+    } catch {
+      // Ignore storage errors (private mode).
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!puzzle || playMode !== 'classic') {
+      setSolutionShown(false);
+      return;
+    }
+    if (!gameResult && !previousResult) {
+      setSolutionShown(false);
+      return;
+    }
+    try {
+      setSolutionShown(Boolean(solutionRevealKey && localStorage.getItem(solutionRevealKey) === 'true'));
+    } catch {
+      setSolutionShown(false);
+    }
+  }, [puzzle, playMode, solutionRevealKey, gameResult, previousResult]);
+
+  useEffect(() => {
+    if (!puzzle) {
+      setMazeMaskUrl(null);
+      return;
+    }
+    setMazeMaskUrl(buildMazeMaskDataUrl(puzzle));
+  }, [puzzle]);
+
+  const resetSolutionFlowState = useCallback(() => {
+    if (penaltyFallbackTimerRef.current !== null) {
+      window.clearTimeout(penaltyFallbackTimerRef.current);
+      penaltyFallbackTimerRef.current = null;
+    }
+    pendingFailedCompletionRef.current = null;
+    penaltySettledRef.current = false;
+    deadFiguresShownRef.current = false;
+  }, []);
+
+  const finalizePendingFailedShare = useCallback(() => {
+    const pending = pendingFailedCompletionRef.current;
+    if (!pending) return;
+    if (penaltyFallbackTimerRef.current !== null) {
+      window.clearTimeout(penaltyFallbackTimerRef.current);
+      penaltyFallbackTimerRef.current = null;
+    }
+    // Both the scene flash and the clock flight have settled. Let the
+    // markers finish fading in before the modal obscures the board.
+    const openResult = () => {
+      if (pendingFailedCompletionRef.current !== pending) return;
+      pendingFailedCompletionRef.current = null;
+      setIsPlaying(false);
+      setInitialStats({
+        lives: 0,
+        currentAttemptMoves: pending.result.optimalMoves,
+        elapsedTimeMs: pending.result.timeMs,
+        penaltyTimeMs: 0,
+      });
+      setShowShareCard(true);
+    };
+    const controls = gameControlsRef.current;
+    if (!controls) return openResult();
+    deadFiguresShownRef.current = true;
+    controls.showDeadFigures(pending.result.attempts ?? [], openResult);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onGameEvent('penaltyAnimationComplete', (data) => {
+      if (!(data as { final?: boolean } | null)?.final) return;
+      penaltySettledRef.current = true;
+      finalizePendingFailedShare();
+    });
+    return () => {
+      unsubscribe();
+      if (penaltyFallbackTimerRef.current !== null) {
+        window.clearTimeout(penaltyFallbackTimerRef.current);
+        penaltyFallbackTimerRef.current = null;
+      }
+    };
+  }, [finalizePendingFailedShare]);
 
   // Keep devMaxLivesRef in sync
   useEffect(() => {
     devMaxLivesRef.current = devMaxLives;
   }, [devMaxLives]);
+
+  // Production always boots into the default internal mode (classic). Only
+  // dev/dev-test builds may restore an internal Open Trail session choice.
+  useEffect(() => {
+    clearLegacyPlayModePreference();
+    const initial = readDevPlayMode();
+    playModeRef.current = initial;
+    setPlayMode(initial);
+  }, []);
+
+  useEffect(() => {
+    playModeRef.current = playMode;
+  }, [playMode]);
+
+  useEffect(() => {
+    puzzleRef.current = puzzle;
+  }, [puzzle]);
+
+  useEffect(() => {
+    puzzleNumberRef.current = puzzleNumber;
+  }, [puzzleNumber]);
 
   useEffect(() => {
     puzzleModeRef.current = puzzleMode;
@@ -382,18 +685,23 @@ export default function Home() {
 
   // Prefetch stats modal data (me + history) so modal opens instantly
   const refreshStatsData = useCallback(() => {
-    setStats(getPlayerStats());
-    fetchMeFresh()
+    const mode = playModeRef.current;
+    setStats(getPlayerStats(undefined, undefined, mode));
+    fetchMeFresh(mode)
       .then((me) => {
         setStatsMe(me as StatsModalMeData | null);
         if (me?.mode === 'user' && me?.userId) {
-          api.resultsHistory()
+          api.resultsHistory(mode)
             .then((res) => {
               const mapped = res.history
                 .map((row) => ({
                   date: row.date,
+                  mode: row.mode ?? mode,
                   completed: row.completed,
                   timeMs: row.timeMs ?? null,
+                  moveCount: row.moveCount ?? null,
+                  par: row.par ?? null,
+                  cleanPar: row.cleanPar ?? null,
                   attemptsUsed: row.attemptsUsed ?? null,
                   attemptScores: row.attemptScores ?? null,
                   isRecent: row.isRecent,
@@ -412,7 +720,7 @@ export default function Home() {
 
   useEffect(() => {
     const runPrefetch = () => {
-      prefetchAccount();
+      prefetchAccount(playMode);
       prefetchLeaderboard(todayNy, LEADERBOARD_LIMIT);
       // Prefetch hall of fame for yesterday (default view) ± 2 days
       const yesterday = addDays(todayNy, -1);
@@ -420,7 +728,7 @@ export default function Home() {
       for (let i = -2; i <= 2; i++) {
         hofDates.push(addDays(yesterday, i));
       }
-      prefetchHallOfFame(hofDates);
+      prefetchHallOfFame(hofDates, playMode);
       // Prefetch stats modal data
       refreshStatsData();
     };
@@ -434,7 +742,7 @@ export default function Home() {
 
     const id = window.setTimeout(runPrefetch, 800);
     return () => window.clearTimeout(id);
-  }, [todayNy]);
+  }, [todayNy, playMode]);
 
   // Refresh stats data when modal opens (catches results saved after gameComplete prefetch)
   useEffect(() => {
@@ -443,16 +751,17 @@ export default function Home() {
     }
   }, [showStats, refreshStatsData]);
 
-  // Reset first-move analytics when the active puzzle changes.
+  // Reset first-move analytics when the active puzzle or internal mode changes.
   useEffect(() => {
     analyticsStartSentRef.current = false;
-  }, [activeSeed]);
+  }, [activeSeed, playMode]);
 
   useEffect(() => {
-    if (analyticsViewSentRef.current === todayNy) return;
-    analyticsViewSentRef.current = todayNy;
-    api.analyticsView({ date: todayNy }).catch(() => null);
-  }, [todayNy]);
+    const key = `${playMode}:${todayNy}`;
+    if (analyticsViewSentRef.current === key) return;
+    analyticsViewSentRef.current = key;
+    api.analyticsView({ date: todayNy, mode: playMode }).catch(() => null);
+  }, [todayNy, playMode]);
 
   const applyStoredResult = useCallback((result: DailyStats | null) => {
     if (isPlayingRef.current) return;
@@ -474,6 +783,7 @@ export default function Home() {
       attempts: result.attempts,
       failed: result.failed ?? !result.completed,
     });
+    deadFiguresShownRef.current = false;
     setShowShareCard(false);
     setShowInlineResult(false);
     setIsPlaying(false);
@@ -486,8 +796,25 @@ export default function Home() {
   }, [todayNy, clearInProgressState]);
 
   useEffect(() => {
-    if (!previousResult || !puzzle) return;
+    if (!puzzle) return;
+    if (playMode === 'trail') {
+      // Trail result counter: show the locked daily trail moves frozen on the board.
+      if (trailResult && puzzleMode === 'daily' && !puzzleLabel) {
+        setInitialStats({
+          lives: DEFAULT_LIVES,
+          moveCount: trailResult.moveCount,
+          currentAttemptMoves: trailResult.moveCount,
+          elapsedTimeMs: 0,
+          penaltyTimeMs: 0,
+        });
+      }
+      return;
+    }
+    if (!previousResult) return;
     const failed = previousResult.failed ?? !previousResult.completed;
+    // A fresh loss is persisted before its final +30s lands. The live HUD
+    // owns that increment until the result opens.
+    if (failed && isPlayingRef.current) return;
     const failedAttempts = previousResult.attempts?.length ?? 0;
     const livesRemaining = failed ? 0 : DEFAULT_LIVES - failedAttempts;
     setInitialStats({
@@ -496,7 +823,7 @@ export default function Home() {
       elapsedTimeMs: previousResult.timeMs,
       penaltyTimeMs: 0,
     });
-  }, [previousResult, puzzle]);
+  }, [previousResult, puzzle, playMode, trailResult, puzzleMode, puzzleLabel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -507,8 +834,9 @@ export default function Home() {
     const run = async () => {
       let meError = false;
       let me = null as Awaited<ReturnType<typeof cachedApi.me>> | null;
+      const requestedMode = playModeRef.current;
       try {
-        me = await cachedApi.me();
+        me = await cachedApi.me(requestedMode);
         setAccountMe(me);
         setStatsMe(me as StatsModalMeData | null);
       } catch {
@@ -525,30 +853,52 @@ export default function Home() {
       setStorageScope(scope);
 
       if (!userId) {
-        setStats(getPlayerStats(scope, me?.provider));
-        const localResult = getTodaysResult(scope);
+        const activeMode = playModeRef.current;
+        const localTrail = getTodaysTrailResult(scope);
+        setStats(getPlayerStats(scope, me?.provider, activeMode));
+        setTrailResult(localTrail);
+        setTrailRunResult(null);
 
-        // Check if we have a pending recent puzzle (already set by mount effect)
-        if (pendingRecentLoadRef.current) {
+        // Check if we have a pending recent puzzle or shared seed (already set by mount effect)
+        if (pendingRecentLoadRef.current || pendingUrlSeedRef.current || pendingUrlDateRef.current) {
           setIsIdentityChecked(true);
           return;
         }
 
-        applyStoredResult(localResult);
-
-        // If no completed result, check for in-progress state to restore
-        if (!localResult && !debugModeRef.current) {
+        if (activeMode === 'classic') {
+          const localClassic = getTodaysResultForMode('classic', scope);
+          applyStoredResult(localClassic);
+          if (!localClassic && !debugModeRef.current) {
+            // Classic internal: If no completed result, check for in-progress state to restore
+            const todaySeed = getDailySeed(new Date());
+            const inProgressState = getInProgressState(todaySeed, scope, 'classic');
+            if (inProgressState) {
+              console.log('[RESUME] Found in-progress state (guest), will restore after game ready');
+              pendingRestoreRef.current = inProgressState;
+              setHasPendingRestore(true);
+              setInitialStats({
+                lives: inProgressState.lives,
+                currentAttemptMoves: inProgressState.currentAttemptMoves,
+                elapsedTimeMs: inProgressState.elapsedTimeMs,
+                penaltyTimeMs: inProgressState.penaltyTimeMs,
+              });
+            }
+          }
+        } else if (!localTrail && !debugModeRef.current) {
+          // Production trail: restore trail in-progress if today's daily is not locked.
+          // Never apply/clear classic state or classic in-progress as a side effect.
           const todaySeed = getDailySeed(new Date());
-          const inProgressState = getInProgressState(todaySeed);
-          if (inProgressState) {
-            console.log('[RESUME] Found in-progress state (guest), will restore after game ready');
-            pendingRestoreRef.current = inProgressState;
+          const trailInProgressState = getInProgressState(todaySeed, scope, 'trail');
+          if (trailInProgressState) {
+            console.log('[RESUME] Found trail in-progress state (guest), will restore after game ready');
+            pendingRestoreRef.current = trailInProgressState;
             setHasPendingRestore(true);
             setInitialStats({
-              lives: inProgressState.lives,
-              currentAttemptMoves: inProgressState.currentAttemptMoves,
-              elapsedTimeMs: inProgressState.elapsedTimeMs,
-              penaltyTimeMs: inProgressState.penaltyTimeMs,
+              lives: DEFAULT_LIVES,
+              moveCount: trailInProgressState.moveCount,
+              currentAttemptMoves: trailInProgressState.currentAttemptMoves,
+              elapsedTimeMs: trailInProgressState.elapsedTimeMs,
+              penaltyTimeMs: trailInProgressState.penaltyTimeMs,
             });
           }
         }
@@ -559,16 +909,21 @@ export default function Home() {
       const userScope = `user:${userId}`;
       const guestScope = 'guest';
       const canAdopt = canAdoptGuestHistory(userId);
+      const activeMode = playModeRef.current;
 
-      // Check if we have a pending recent puzzle (already set by mount effect)
-      if (pendingRecentLoadRef.current) {
+      // Check if we have a pending recent puzzle or shared seed (already set by mount effect)
+      if (pendingRecentLoadRef.current || pendingUrlSeedRef.current || pendingUrlDateRef.current) {
+        const pendingTrail = getTodaysTrailResult(userScope);
+        setTrailResult(pendingTrail);
+        setTrailRunResult(null);
+        setStats(getPlayerStats(userScope, me?.provider, activeMode));
         setIsIdentityChecked(true);
         return;
       }
 
       if (canAdopt) {
-        const userStats = getPlayerStats(userScope, me?.provider);
-        const guestStats = getPlayerStats(guestScope, me?.provider);
+        const userStats = getAllPlayerStats(userScope, me?.provider);
+        const guestStats = getAllPlayerStats(guestScope, me?.provider);
         if (guestStats.history.length > 0) {
           const merged = mergePlayerStats(userStats, guestStats);
           if (
@@ -582,87 +937,198 @@ export default function Home() {
         }
       }
 
-      let serverResult: ServerDailyResult | null = null;
-      try {
-        const res = await api.resultsDay(todayNy);
-        serverResult = res.result ?? null;
-      } catch {
-        serverResult = null;
-      }
+      const maybeAutoSubmit = async (mode: GameMode, result: DailyStats | null) => {
+        if (!result || result.date !== todayNy || !result.completed) return;
+        if (!getPrefs().leaderboardAutoSubmitWins) return;
+        const submitKey = `${userId}:${todayNy}:${mode}`;
+        if (mode === 'trail') {
+          const localTrail = getTodaysTrailResult(userScope);
+          if (localTrail?.leaderboardRanks) return;
+          if (trailSubmitKeysRef.current.has(submitKey)) return;
+          trailSubmitKeysRef.current.add(submitKey);
+          try {
+            const res = await api.trailLeaderboardSubmit({ date: todayNy });
+            if (res?.ranks) {
+              recordTrailLeaderboardRanks(todayNy, res.ranks, userScope);
+            }
+          } catch {
+            trailSubmitKeysRef.current.delete(submitKey);
+          }
+          return;
+        }
+        if (result.leaderboardRank != null) return;
+        if (classicSubmitKeysRef.current.has(submitKey)) return;
+        classicSubmitKeysRef.current.add(submitKey);
+        try {
+          const res = await api.leaderboardSubmit({ date: todayNy });
+          if (res?.rank != null) {
+            recordLeaderboardRank(todayNy, res.rank, userScope, 'classic');
+          }
+        } catch {
+          classicSubmitKeysRef.current.delete(submitKey);
+        }
+      };
 
+      const syncClassic = async (): Promise<DailyStats | null> => {
+        const localUser = getTodaysResultForMode('classic', userScope);
+        const localGuest = canAdopt ? getTodaysResultForMode('classic', guestScope) : null;
+        let serverResult: ServerDailyResult | null = null;
+        try {
+          const res = await api.resultsDay(todayNy, 'classic');
+          serverResult = res.result ?? null;
+        } catch {
+          serverResult = null;
+        }
+        if (serverResult) {
+          const merged = mergeServerResultIntoLocal(serverResult, localUser ?? localGuest ?? null, 'classic');
+          upsertTodaysResultForMode('classic', merged, userScope);
+          invalidateMeCache();
+          await maybeAutoSubmit('classic', merged);
+          return merged;
+        }
+        let candidate = localUser ?? localGuest;
+        if (candidate && candidate.date === todayNy) {
+          if (!localUser && localGuest && canAdopt) {
+            ensureGuestOwner(userId);
+            saveTodaysResult(candidate, userScope);
+          }
+          const attemptsUsed = resolveAttemptsUsed(candidate);
+          const attemptScores = getAttemptScores(candidate.attempts);
+          const attemptsPayload = candidate.attempts;
+          try {
+            const recordRes = await api.resultsRecord({
+              date: todayNy,
+              mode: 'classic',
+              completed: candidate.completed,
+              timeMs: candidate.timeMs,
+              attemptsUsed: attemptsUsed ?? undefined,
+              attemptScores: attemptScores ?? undefined,
+              attempts: attemptsPayload ?? undefined,
+            });
+            if (recordRes?.result) {
+              const merged = mergeServerResultIntoLocal(recordRes.result, candidate, 'classic');
+              upsertTodaysResultForMode('classic', merged, userScope);
+              candidate = merged;
+            }
+            invalidateMeCache();
+          } catch {
+            // ignore record failures; local state is still valid
+          }
+          await maybeAutoSubmit('classic', candidate);
+          return candidate;
+        }
+        return null;
+      };
+
+      const syncTrail = async (): Promise<DailyStats | null> => {
+        const localUser = getTodaysResultForMode('trail', userScope);
+        const localGuest = canAdopt ? getTodaysResultForMode('trail', guestScope) : null;
+        let serverResult: ServerDailyResult | null = null;
+        try {
+          const res = await api.resultsDay(todayNy, 'trail');
+          serverResult = res.result ?? null;
+        } catch {
+          serverResult = null;
+        }
+        if (serverResult) {
+          const merged = mergeServerResultIntoLocal(serverResult, localUser ?? localGuest ?? null, 'trail');
+          upsertTodaysResultForMode('trail', merged, userScope);
+          invalidateMeCache();
+          await maybeAutoSubmit('trail', merged);
+          return merged;
+        }
+        let candidate = localUser ?? localGuest;
+        if (candidate && candidate.date === todayNy) {
+          if (!localUser && localGuest && canAdopt) {
+            ensureGuestOwner(userId);
+            saveTodaysTrailResult(toTrailResult(localGuest), userScope);
+          }
+          try {
+            const recordRes = await api.resultsRecord({
+              date: todayNy,
+              mode: 'trail',
+              completed: true,
+              timeMs: candidate.timeMs,
+              activeTimeMs: candidate.timeMs,
+              moveCount: candidate.moveCount,
+              par: candidate.par ?? candidate.optimalMoves ?? 10,
+              cleanPar: candidate.cleanPar,
+              puzzleNumber: candidate.puzzleNumber,
+              seed: candidate.seed,
+            });
+            if (recordRes?.result) {
+              const merged = mergeServerResultIntoLocal(recordRes.result, candidate, 'trail');
+              if (merged.moveCount > 0 && (merged.par ?? 0) > 0) {
+                upsertTodaysResultForMode('trail', merged, userScope);
+                candidate = merged;
+              }
+            }
+            invalidateMeCache();
+          } catch {
+            // ignore record failures; local lock is source of truth and retries on load
+          }
+          await maybeAutoSubmit('trail', candidate);
+          return candidate;
+        }
+        return null;
+      };
+
+      // In production trail mode, preserve classic data untouched: only sync /
+      // auto-record / auto-submit Classic when internal Classic mode is active.
+      const classicResult = activeMode === 'classic' ? await syncClassic() : null;
+      if (activeMode === 'classic' && (cancelled || identitySyncEpochRef.current !== epoch)) return;
+      const trailSynced = await syncTrail();
       if (cancelled || identitySyncEpochRef.current !== epoch) return;
 
-      const localUserResult = getTodaysResult(userScope);
-      const localGuestResult = canAdopt ? getTodaysResult(guestScope) : null;
+      fetchMeFresh(playModeRef.current).then((freshMe) => {
+        if (cancelled || identitySyncEpochRef.current !== epoch) return;
+        setAccountMe(freshMe);
+        setStatsMe(freshMe as StatsModalMeData | null);
+      }).catch(() => null);
 
-      if (serverResult) {
-        const merged = mergeServerResultIntoLocal(serverResult, localUserResult ?? localGuestResult);
-        upsertTodaysResult(merged, userScope);
-        setStats(getPlayerStats(userScope, me?.provider));
-        applyStoredResult(merged);
+      setStats(getPlayerStats(userScope, me?.provider, activeMode));
+      if (activeMode === 'classic') {
+        applyStoredResult(classicResult);
+      } else {
+        // Trail boot: leave classic UI state empty; do not touch classic in-progress.
+        setPreviousResult(null);
+        setGameResult(null);
+      }
+      setTrailResult(trailSynced ? toTrailResult(trailSynced) : null);
+      setTrailRunResult(null);
+
+      if (pendingRecentLoadRef.current || pendingUrlSeedRef.current || pendingUrlDateRef.current) {
         setIsIdentityChecked(true);
         return;
       }
 
-      let candidate = localUserResult ?? localGuestResult;
-      if (candidate && candidate.date === todayNy) {
-        if (!localUserResult && localGuestResult && canAdopt) {
-          ensureGuestOwner(userId);
-        }
-
-        if (!localUserResult) {
-          saveTodaysResult(candidate, userScope);
-        }
-
-        const attemptsUsed = resolveAttemptsUsed(candidate);
-        const attemptScores = getAttemptScores(candidate.attempts);
-        const attemptsPayload = candidate.attempts;
-        try {
-          const recordRes = await api.resultsRecord(
-            candidate.completed
-              ? {
-                date: todayNy,
-                completed: true,
-                timeMs: candidate.timeMs,
-                attemptsUsed: attemptsUsed ?? undefined,
-                attemptScores: attemptScores ?? undefined,
-                attempts: attemptsPayload ?? undefined,
-              }
-              : {
-                date: todayNy,
-                completed: false,
-                timeMs: candidate.timeMs,
-                attemptsUsed: attemptsUsed ?? undefined,
-                attemptScores: attemptScores ?? undefined,
-                attempts: attemptsPayload ?? undefined,
-              }
-          );
-          if (recordRes?.result) {
-            const merged = mergeServerResultIntoLocal(recordRes.result, candidate);
-            upsertTodaysResult(merged, userScope);
-            candidate = merged;
+      // Restore in-progress state for the active mode when today's daily is not locked.
+      if (activeMode === 'trail') {
+        const hasLocked = !!trailSynced;
+        if (!hasLocked && !debugModeRef.current) {
+          const todaySeed = getDailySeed(new Date());
+          let trailInProgressState = getInProgressState(todaySeed, userScope, 'trail');
+          if (!trailInProgressState && canAdopt) {
+            trailInProgressState = getInProgressState(todaySeed, guestScope, 'trail');
           }
-          invalidateMeCache();
-          fetchMeFresh().then(setAccountMe).catch(() => null);
-        } catch {
-          // ignore record failures; local state is still valid
+          if (trailInProgressState) {
+            console.log('[RESUME] Found trail in-progress state, will restore after game ready');
+            pendingRestoreRef.current = trailInProgressState;
+            setHasPendingRestore(true);
+            setInitialStats({
+              lives: DEFAULT_LIVES,
+              moveCount: trailInProgressState.moveCount,
+              currentAttemptMoves: trailInProgressState.currentAttemptMoves,
+              elapsedTimeMs: trailInProgressState.elapsedTimeMs,
+              penaltyTimeMs: trailInProgressState.penaltyTimeMs,
+            });
+          }
         }
-
-        setStats(getPlayerStats(userScope, me?.provider));
-        applyStoredResult(candidate);
-        setIsIdentityChecked(true);
-        return;
-      }
-
-      setStats(getPlayerStats(userScope, me?.provider));
-      applyStoredResult(null);
-
-      // No completed result - check for in-progress state to restore
-      if (!debugModeRef.current) {
+      } else if (!classicResult && !debugModeRef.current) {
         const todaySeed = getDailySeed(new Date());
-        let inProgressState = getInProgressState(todaySeed, userScope);
+        let inProgressState = getInProgressState(todaySeed, userScope, 'classic');
         if (!inProgressState && canAdopt) {
-          inProgressState = getInProgressState(todaySeed, guestScope);
+          inProgressState = getInProgressState(todaySeed, guestScope, 'classic');
         }
         if (inProgressState) {
           console.log('[RESUME] Found in-progress state, will restore after game ready');
@@ -676,6 +1142,7 @@ export default function Home() {
           });
         }
       }
+      refreshStatsData();
       setIsIdentityChecked(true);
     };
 
@@ -683,7 +1150,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [todayNy, applyStoredResult]);
+  }, [todayNy, applyStoredResult, playMode]);
 
   useEffect(() => {
     if (!showShareCard && !showLeaderboard) return;
@@ -699,19 +1166,20 @@ export default function Home() {
     for (let i = -2; i <= 2; i++) {
       hofDates.push(addDays(yesterday, i));
     }
-    prefetchHallOfFame(hofDates);
-  }, [showShareCard, showHallOfFame, todayNy]);
+    prefetchHallOfFame(hofDates, playMode);
+  }, [showShareCard, showHallOfFame, todayNy, playMode]);
 
   // Update countdown timer every second when showing results
   useEffect(() => {
-    if (!previousResult && !showShareCard) return;
+    const hasLockedTrail = puzzleMode === 'daily' && !puzzleLabel && !!trailResult;
+    if (!previousResult && !showShareCard && !hasLockedTrail) return;
 
     const interval = setInterval(() => {
       setNextPuzzleCountdown(getTimeUntilMidnightET());
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [previousResult, showShareCard]);
+  }, [previousResult, showShareCard, puzzleMode, puzzleLabel, trailResult]);
 
   // Sync CSS custom property to the real visual viewport height (iOS-safe)
   useEffect(() => {
@@ -915,10 +1383,131 @@ export default function Home() {
   const applyTodayResultForUiDev = useCallback((kind: 'clear' | 'win' | 'loss') => {
     if (!IS_UI_DEV_ENV) return;
     const todayDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const scope = getStorageScope();
+    const provider = accountMe?.provider;
+
+    if (playModeRef.current === 'trail') {
+      if (kind === 'loss') return;
+      if (kind === 'clear') {
+        setTodaysResultForDev(null, scope, 'trail');
+        clearTrailInProgressState(scope);
+        setStats(getPlayerStats(scope, provider, 'trail'));
+        setTrailResult(null);
+        setTrailRunResult(null);
+        setPreviousResult(null);
+        setGameResult(null);
+        setShowShareCard(false);
+        setShowInlineResult(false);
+        setReviewAttemptIndex(null);
+        setIsFreshCompletion(false);
+        setIsPlaying(false);
+        setInitialStats(null);
+        return;
+      }
+
+      const par = puzzle?.optimalMoves ?? 10;
+      const activeTimeMs = 45_000 + Math.floor(Math.random() * 60_000);
+      const moveCount = par;
+      const seed = activeSeed || getDailySeed(new Date());
+      const canonical: DailyStats = {
+        date: todayDateStr,
+        mode: 'trail',
+        completed: true,
+        timeMs: activeTimeMs,
+        moveCount,
+        puzzleNumber: puzzleNumber || getPuzzleNumberFromNyDateString(todayDateStr),
+        optimalMoves: par,
+        par,
+        cleanPar: true,
+        seed,
+      };
+      setTodaysResultForDev(canonical, scope, 'trail');
+      clearTrailInProgressState(scope);
+      const effective = toTrailResult(canonical);
+      const scoredDailyContext = puzzleMode === 'daily' && !puzzleLabel;
+
+      if (accountMe?.mode === 'user') {
+        api.resultsRecord({
+          date: todayDateStr,
+          mode: 'trail',
+          completed: true,
+          timeMs: activeTimeMs,
+          activeTimeMs,
+          moveCount,
+          par,
+          cleanPar: true,
+          puzzleNumber: canonical.puzzleNumber,
+          seed,
+        }).then((res) => {
+          invalidateMeCache();
+          fetchMeFresh('trail').then(setAccountMe).catch(() => null);
+          if (
+            res?.result &&
+            res.result.timeMs != null &&
+            typeof res.result.moveCount === 'number' &&
+            typeof res.result.par === 'number' &&
+            (res.created === false || res.result.timeMs !== activeTimeMs || res.result.moveCount !== moveCount)
+          ) {
+            const serverTrail: TrailResult = {
+              date: todayDateStr,
+              completed: true,
+              activeTimeMs: res.result.timeMs,
+              moveCount: res.result.moveCount,
+              par: res.result.par,
+              puzzleNumber: canonical.puzzleNumber,
+              cleanPar: res.result.cleanPar ?? res.result.moveCount === res.result.par,
+              seed,
+            };
+            setTodaysResultForDev(
+              {
+                ...canonical,
+                timeMs: serverTrail.activeTimeMs,
+                moveCount: serverTrail.moveCount,
+                par: serverTrail.par,
+                optimalMoves: serverTrail.par,
+                cleanPar: serverTrail.cleanPar,
+              },
+              scope,
+              'trail'
+            );
+            setTrailResult(serverTrail);
+            if (!scoredDailyContext) setTrailRunResult(serverTrail);
+            setStats(getPlayerStats(scope, provider, 'trail'));
+          }
+          refreshStatsData();
+          emitGameEvent('leaderboardRefresh', {});
+        }).catch(() => null);
+      }
+
+      setStats(getPlayerStats(scope, provider, 'trail'));
+      setTrailResult(effective);
+      setTrailRunResult(scoredDailyContext ? null : effective);
+      setPreviousResult(null);
+      setGameResult(null);
+      setInitialStats({
+        lives: DEFAULT_LIVES,
+        moveCount: effective.moveCount,
+        currentAttemptMoves: effective.moveCount,
+        elapsedTimeMs: 0,
+        penaltyTimeMs: 0,
+      });
+      setIsPlaying(false);
+      setIsFreshCompletion(true);
+      setShowInlineResult(false);
+      setShowReplayButton(false);
+      setAnalysisAnimationComplete(false);
+      setShowShareCard(true);
+      setReviewAttemptIndex(null);
+      pendingRestoreRef.current = null;
+      setHasPendingRestore(false);
+      refreshStatsData();
+      return;
+    }
 
     if (kind === 'clear') {
-      setTodaysResultForDev(null);
-      setStats(getPlayerStats());
+      setTodaysResultForDev(null, scope, 'classic');
+      clearInProgressState(scope, 'classic');
+      setStats(getPlayerStats(scope, provider, 'classic'));
       setPreviousResult(null);
       setGameResult(null);
       setShowShareCard(false);
@@ -927,7 +1516,7 @@ export default function Home() {
       setIsFreshCompletion(false);
       setIsPlaying(false);
       setInitialStats(null);
-      clearInProgressState();
+      refreshStatsData();
       return;
     }
 
@@ -938,6 +1527,7 @@ export default function Home() {
 
     const nextResult: DailyStats = {
       date: todayDateStr,
+      mode: 'classic',
       completed: !failed,
       failed,
       moveCount: failed ? Math.max(optimalMoves, optimalMoves + 4) : optimalMoves,
@@ -948,8 +1538,9 @@ export default function Home() {
       attempts: [],
     };
 
-    setTodaysResultForDev(nextResult);
-    setStats(getPlayerStats());
+    setTodaysResultForDev(nextResult, scope, 'classic');
+    clearInProgressState(scope, 'classic');
+    setStats(getPlayerStats(scope, provider, 'classic'));
     setPreviousResult(nextResult);
     setGameResult({
       moveCount: nextResult.moveCount,
@@ -957,6 +1548,21 @@ export default function Home() {
       attempts: nextResult.attempts,
       failed,
     });
+
+    if (accountMe?.mode === 'user') {
+      api.resultsRecord({
+        date: todayDateStr,
+        mode: 'classic',
+        completed: !failed,
+        timeMs,
+        attemptsUsed: nextResult.attemptsUsed,
+        attempts: nextResult.attempts,
+      }).then(() => {
+        invalidateMeCache();
+        fetchMeFresh('classic').then(setAccountMe).catch(() => null);
+        refreshStatsData();
+      }).catch(() => null);
+    }
 
     setInitialStats({
       lives: failed ? 0 : DEFAULT_LIVES,
@@ -970,7 +1576,8 @@ export default function Home() {
     setIsFreshCompletion(true);
     setShowInlineResult(true);
     setShowShareCard(true);
-  }, [puzzle?.optimalMoves, puzzleNumber]);
+    refreshStatsData();
+  }, [accountMe?.mode, accountMe?.provider, activeSeed, puzzle?.optimalMoves, puzzleLabel, puzzleMode, puzzleNumber, refreshStatsData]);
 
   // Mobile tap-to-open dev tools (10 taps in 2 seconds on the scoreboard)
   const handleDevToolsTap = useCallback(() => {
@@ -987,7 +1594,7 @@ export default function Home() {
     // Check if threshold reached
     if (tapTimestampsRef.current.length >= TAP_COUNT_THRESHOLD) {
       tapTimestampsRef.current = []; // Reset
-      setShowDevTools((prev) => !prev);
+      setShowDevTools(true);
     }
   }, []);
 
@@ -1104,11 +1711,34 @@ export default function Home() {
     if (loadInitiatedRef.current) return;
     loadInitiatedRef.current = true;
 
+    // A shared seed link takes precedence over daily/resume state.
+    const urlSeed = readSeedParamFromUrl();
+    if (urlSeed) {
+      if (isDateSeedString(urlSeed)) {
+        const today = getNewYorkDateString();
+        const recentStart = addDays(today, -RECENT_PUZZLE_DAYS);
+        if (urlSeed < today && urlSeed >= recentStart) {
+          pendingUrlDateRef.current = urlSeed;
+          preloadWasm();
+          return;
+        }
+        // Today's date links go through the normal scored daily; older/future dates are ignored.
+        clearSeedParamFromUrl();
+      } else {
+        pendingUrlSeedRef.current = urlSeed;
+        preloadWasm();
+        return;
+      }
+    } else if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('seed')) {
+      clearSeedParamFromUrl();
+    }
+
     // Quick localStorage check for in-progress recent puzzle (no async)
     // Check both possible scopes since we don't know the user yet
-    const guestInProgress = getAnyInProgressState('guest');
+    const activeMode = playModeRef.current;
+    const guestInProgress = getAnyInProgressState('guest', activeMode);
     const userScope = getStorageScope();
-    const userInProgress = userScope !== 'guest' ? getAnyInProgressState(userScope) : null;
+    const userInProgress = userScope !== 'guest' ? getAnyInProgressState(userScope, activeMode) : null;
     const anyInProgress = guestInProgress ?? userInProgress;
 
     if (anyInProgress?.isRecent && anyInProgress.seed) {
@@ -1134,7 +1764,176 @@ export default function Home() {
   // Listen for game completion
   useEffect(() => {
     const unsubscribeComplete = onGameEvent('gameComplete', (data) => {
-      const result = data as { moveCount: number; timeMs: number; optimalMoves: number; failed?: boolean; attempts?: any[] };
+      const result = data as { moveCount: number; timeMs: number; activeTimeMs?: number; optimalMoves: number; failed?: boolean; attempts?: any[]; mode?: GameMode };
+
+      if (playModeRef.current === 'trail') {
+        const currentPuzzle = puzzleRef.current;
+        const par = typeof result.optimalMoves === 'number' && result.optimalMoves > 0
+          ? Math.round(result.optimalMoves)
+          : (currentPuzzle?.optimalMoves ?? 10);
+        const moveCount = Math.max(1, Math.round(result.moveCount ?? 0));
+        const activeTimeMs = Math.max(
+          0,
+          Math.round(
+            typeof result.activeTimeMs === 'number' && Number.isFinite(result.activeTimeMs)
+              ? result.activeTimeMs
+              : (result.timeMs ?? 0)
+          )
+        );
+        const isRecent = puzzleModeRef.current === 'recent';
+        const recentDate = recentDateRef.current;
+        const todayDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+        const resultDate = isRecent && recentDate ? recentDate : todayDateStr;
+        const scored = puzzleModeRef.current === 'daily' && !debugModeRef.current;
+        const candidate: TrailResult = {
+          date: resultDate,
+          completed: true,
+          activeTimeMs,
+          moveCount,
+          par,
+          puzzleNumber: puzzleNumberRef.current || getPuzzleNumberFromNyDateString(resultDate),
+          cleanPar: moveCount === par,
+          seed: isRecent ? (recentDate ?? undefined) : (activeSeed || undefined),
+        };
+        const scope = getStorageScope();
+        const provider = accountMe?.provider;
+        let finalMoveCount = moveCount;
+
+        if (scored) {
+          const locked = saveTodaysTrailResult(candidate, scope);
+          finalMoveCount = locked.moveCount;
+          clearTrailInProgressState(scope);
+          setTrailResult(locked);
+          setTrailRunResult(null);
+          setStats(getPlayerStats(scope, provider, 'trail'));
+
+          prefetchLeaderboard(todayNy, 20);
+          prefetchLeaderboard(todayNy, LEADERBOARD_LIMIT);
+          emitGameEvent('leaderboardRefresh', {});
+          refreshStatsData();
+
+          const recordPromise = api
+            .resultsRecord({
+              date: locked.date,
+              mode: 'trail',
+              completed: true,
+              timeMs: locked.activeTimeMs,
+              activeTimeMs: locked.activeTimeMs,
+              moveCount: locked.moveCount,
+              par: locked.par,
+              cleanPar: locked.cleanPar,
+              puzzleNumber: locked.puzzleNumber,
+              seed: locked.seed,
+            })
+            .then((res) => {
+              invalidateMeCache();
+              fetchMeFresh('trail').then(setAccountMe).catch(() => null);
+              if (res?.result && typeof res.result.moveCount === 'number' && typeof res.result.par === 'number') {
+                const localLocked = getTodaysResultForMode('trail', scope);
+                const merged = mergeServerResultIntoLocal(res.result, localLocked, 'trail');
+                if (merged.moveCount > 0 && (merged.par ?? 0) > 0) {
+                  upsertTodaysResultForMode('trail', merged, scope);
+                  setTrailResult(getTodaysTrailResult(scope));
+                }
+              }
+              refreshStatsData();
+              return res;
+            })
+            .catch((err) => {
+              console.warn('[results record failed]', err);
+              return null;
+            });
+
+          if (accountMe?.mode === 'user' && accountMe.userId) {
+            const submitKey = `${accountMe.userId}:${locked.date}`;
+            recordPromise.then((recordRes) => {
+              if (!recordRes) return;
+              if (!getPrefs().leaderboardAutoSubmitWins) return;
+              if (trailSubmitKeysRef.current.has(submitKey)) return;
+              trailSubmitKeysRef.current.add(submitKey);
+              api
+                .trailLeaderboardSubmit({ date: locked.date })
+                .then((res) => {
+                  if (res?.ranks) {
+                    recordTrailLeaderboardRanks(locked.date, res.ranks, scope);
+                    setTrailResult(getTodaysTrailResult(scope));
+                    setStats(getPlayerStats(scope, provider, 'trail'));
+                  }
+                  emitGameEvent('leaderboardRefresh', {});
+                  refreshStatsData();
+                })
+                .catch((err) => {
+                  console.warn('[trail leaderboard submit failed]', err);
+                  trailSubmitKeysRef.current.delete(submitKey);
+                });
+            });
+          }
+        } else {
+          setTrailRunResult(candidate);
+
+          if (isRecent && recentDate) {
+            const recentResult: DailyStats = {
+              date: recentDate,
+              mode: 'trail',
+              completed: true,
+              isRecent: true,
+              moveCount,
+              timeMs: activeTimeMs,
+              puzzleNumber: candidate.puzzleNumber,
+              optimalMoves: par,
+              par,
+              cleanPar: candidate.cleanPar,
+              seed: candidate.seed,
+            };
+            if (accountMe?.mode !== 'user') {
+              markRecentPuzzlePlayed(recentDate, scope);
+              saveHistoricalResult(recentResult, scope);
+              setStats(getPlayerStats(scope, provider, 'trail'));
+            } else {
+              api
+                .resultsRecord({
+                  date: recentDate,
+                  mode: 'trail',
+                  completed: true,
+                  timeMs: activeTimeMs,
+                  activeTimeMs,
+                  moveCount,
+                  par,
+                  cleanPar: candidate.cleanPar,
+                  puzzleNumber: candidate.puzzleNumber,
+                  seed: candidate.seed,
+                  isRecent: true,
+                })
+                .then(() => {
+                  refreshStatsData();
+                  invalidateMeCache();
+                  fetchMeFresh('trail').then(setAccountMe).catch(() => null);
+                })
+                .catch(() => null);
+            }
+            refreshStatsData();
+          }
+        }
+
+        setShowReplayButton(false);
+        setAnalysisAnimationComplete(false);
+        setShowShareCard(true);
+        setIsPlaying(false);
+        setIsFreshCompletion(true);
+        setShowInlineResult(false);
+        pendingRestoreRef.current = null;
+        setHasPendingRestore(false);
+        setReviewAttemptIndex(null);
+        setInitialStats({
+          lives: DEFAULT_LIVES,
+          moveCount: finalMoveCount,
+          currentAttemptMoves: finalMoveCount,
+          elapsedTimeMs: 0,
+          penaltyTimeMs: 0,
+        });
+        return;
+      }
+
       setGameResult(result);
       const isRecent = puzzleModeRef.current === 'recent';
       if (isRecent) {
@@ -1144,19 +1943,38 @@ export default function Home() {
             markRecentPuzzlePlayed(playedDate, getStorageScope());
           }
         }
-      } else {
+      } else if (puzzleModeRef.current === 'daily') {
         prefetchLeaderboard(todayNy, 20);
         prefetchLeaderboard(todayNy, LEADERBOARD_LIMIT);
         // Notify LeaderboardView to refresh with latest data
         emitGameEvent('leaderboardRefresh', {});
       }
+      setShowReplayButton(false);
+      setAnalysisAnimationComplete(false);
+      setIsFreshCompletion(true); // Mark as fresh completion (not loaded from storage)
+      setShowInlineResult(false);
+      setReviewAttemptIndex(null);
+
+      if (result.failed) {
+        pendingFailedCompletionRef.current = { result };
+        refreshStatsData();
+        if (penaltySettledRef.current) {
+          finalizePendingFailedShare();
+        } else {
+          if (penaltyFallbackTimerRef.current !== null) {
+            window.clearTimeout(penaltyFallbackTimerRef.current);
+          }
+          penaltyFallbackTimerRef.current = window.setTimeout(finalizePendingFailedShare, 2500);
+        }
+        return;
+      }
+
       setShowShareCard(true);
       setIsPlaying(false); // Ensure game is marked as not playing to show blocked state
-      setIsFreshCompletion(true); // Mark as fresh completion (not loaded from storage)
 
       // Set initialStats so scoreboard stays frozen at completion state
       const failedAttempts = result.attempts?.length ?? 0;
-      const livesRemaining = result.failed ? 0 : DEFAULT_LIVES - failedAttempts;
+      const livesRemaining = DEFAULT_LIVES - failedAttempts;
       setInitialStats({
         lives: livesRemaining,
         currentAttemptMoves: result.optimalMoves, // 0 moves remaining
@@ -1172,11 +1990,21 @@ export default function Home() {
     });
 
     const unsubscribeLifeLost = onGameEvent('lifeLost', (data) => {
+      if (playModeRef.current === 'trail') return;
       const { lives } = data as { lives: number; penaltyMs: number };
+      if (lives === 0) {
+        penaltySettledRef.current = false;
+      }
       // Let GameScene handle the final life flash to avoid double-flashing.
       if (lives > 0) {
+        if (lifeFlashTimerRef.current !== null) {
+          window.clearTimeout(lifeFlashTimerRef.current);
+        }
         setLifeFlash(true);
-        setTimeout(() => setLifeFlash(false), 500);
+        lifeFlashTimerRef.current = window.setTimeout(() => {
+          setLifeFlash(false);
+          lifeFlashTimerRef.current = null;
+        }, 500);
       }
     });
 
@@ -1184,6 +2012,25 @@ export default function Home() {
     const persistInProgressState = (data: any) => {
       const state = data as GameState;
       setLiveAttempts(state.attempts);
+
+      if (playModeRef.current === 'trail') {
+        const isDaily = puzzleModeRef.current === 'daily';
+        const isRecent = puzzleModeRef.current === 'recent';
+        if (!isDaily && !isRecent) return;
+        if (isDaily && debugModeRef.current) return;
+        const serializableState = gameControlsRef.current?.getSerializableState();
+        if (!serializableState) return;
+        if (serializableState.isComplete) {
+          clearTrailInProgressState();
+          return;
+        }
+        if (isDaily && getTodaysTrailResult()) return;
+        if (serializableState.isPlaying && activeSeed) {
+          const recentDate = isRecent ? recentDateRef.current : undefined;
+          saveTrailInProgressState(activeSeed, serializableState, undefined, recentDate ?? undefined);
+        }
+        return;
+      }
 
       const isRecent = puzzleModeRef.current === 'recent';
       const isDaily = puzzleModeRef.current === 'daily';
@@ -1230,7 +2077,7 @@ export default function Home() {
               };
               if (accountMe?.mode !== 'user') {
                 saveHistoricalResult(recentResult);
-                setStats(getPlayerStats());
+                setStats(getPlayerStats(undefined, accountMe?.provider, 'classic'));
               }
               setPreviousResult(recentResult);
               console.log('[SAVE] Recent puzzle result saved to history');
@@ -1239,6 +2086,7 @@ export default function Home() {
                 api
                   .resultsRecord({
                     date: recentDate,
+                    mode: 'classic',
                     completed: !failed,
                     timeMs,
                     attemptsUsed,
@@ -1249,7 +2097,7 @@ export default function Home() {
                   .then(() => {
                     refreshStatsData();
                     invalidateMeCache();
-                    fetchMeFresh().then(setAccountMe).catch(() => null);
+                    fetchMeFresh('classic').then(setAccountMe).catch(() => null);
                   })
                   .catch(() => null);
               }
@@ -1271,7 +2119,7 @@ export default function Home() {
             };
 
             saveTodaysResult(dailyResult);
-            setStats(getPlayerStats());
+            setStats(getPlayerStats(undefined, accountMe?.provider, 'classic'));
             setPreviousResult(dailyResult);
             console.log('[SAVE] Result saved immediately on completion');
 
@@ -1280,6 +2128,7 @@ export default function Home() {
                 failed
                   ? {
                     date: todayDateStr,
+                    mode: 'classic',
                     completed: false,
                     timeMs,
                     attemptsUsed,
@@ -1288,6 +2137,7 @@ export default function Home() {
                   }
                   : {
                     date: todayDateStr,
+                    mode: 'classic',
                     completed: true,
                     timeMs,
                     attemptsUsed,
@@ -1297,7 +2147,7 @@ export default function Home() {
               )
               .then((res) => {
                 invalidateMeCache();
-                fetchMeFresh().then(setAccountMe).catch(() => null);
+                fetchMeFresh('classic').then(setAccountMe).catch(() => null);
                 return res;
               })
               .catch(() => null);
@@ -1307,8 +2157,8 @@ export default function Home() {
                 .then(() => api.leaderboardSubmit({ date: todayDateStr }))
                 .then((res) => {
                   if (res.rank != null) {
-                    recordLeaderboardRank(todayDateStr, res.rank);
-                    setStats(getPlayerStats());
+                    recordLeaderboardRank(todayDateStr, res.rank, undefined, 'classic');
+                    setStats(getPlayerStats(undefined, accountMe?.provider, 'classic'));
                   }
                 })
                 .catch(() => {
@@ -1327,36 +2177,40 @@ export default function Home() {
     const unsubscribeStateUpdate = onGameEvent('stateUpdate', persistInProgressState);
 
     // Also persist while idle and when backgrounding/unloading so elapsed time doesn't jump backwards.
-    const intervalId = window.setInterval(() => {
+    const persistIdleState = () => {
       // We can't access state directly here easily without ref, but getSerializableState works
       const state = gameControlsRef.current?.getSerializableState();
+      if (!state || !state.isPlaying || !activeSeed) return;
+
+      if (playModeRef.current === 'trail') {
+        if (state.isComplete || !activeSeed) return;
+        const isDaily = puzzleModeRef.current === 'daily';
+        const isRecent = puzzleModeRef.current === 'recent';
+        if (!isDaily && !isRecent) return;
+        if (isDaily && debugModeRef.current) return;
+        if (isDaily && getTodaysTrailResult()) return;
+        const recentDate = isRecent ? recentDateRef.current : undefined;
+        saveTrailInProgressState(activeSeed, state, undefined, recentDate ?? undefined);
+        return;
+      }
+
       const isRecent = puzzleModeRef.current === 'recent';
       const canSave = puzzleModeRef.current === 'daily' || isRecent;
-      if (state && state.isPlaying && activeSeed && canSave && !previousResult) {
+      if (canSave && !previousResult) {
         const recentDate = isRecent ? recentDateRef.current : undefined;
         saveInProgressState(activeSeed, state, undefined, recentDate ?? undefined);
       }
-    }, 5000);
+    };
+
+    const intervalId = window.setInterval(persistIdleState, 5000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        const state = gameControlsRef.current?.getSerializableState();
-        const isRecent = puzzleModeRef.current === 'recent';
-        const canSave = puzzleModeRef.current === 'daily' || isRecent;
-        if (state && state.isPlaying && activeSeed && canSave && !previousResult) {
-          const recentDate = isRecent ? recentDateRef.current : undefined;
-          saveInProgressState(activeSeed, state, undefined, recentDate ?? undefined);
-        }
+        persistIdleState();
       }
     };
     const handlePageHide = () => {
-      const state = gameControlsRef.current?.getSerializableState();
-      const isRecent = puzzleModeRef.current === 'recent';
-      const canSave = puzzleModeRef.current === 'daily' || isRecent;
-      if (state && state.isPlaying && activeSeed && canSave && !previousResult) {
-        const recentDate = isRecent ? recentDateRef.current : undefined;
-        saveInProgressState(activeSeed, state, undefined, recentDate ?? undefined);
-      }
+      persistIdleState();
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
@@ -1371,14 +2225,24 @@ export default function Home() {
     };
   }, [puzzleNumber, previousResult, activeSeed, todayNy, accountMe]);
 
+  useEffect(() => {
+    return () => {
+      if (lifeFlashTimerRef.current !== null) {
+        window.clearTimeout(lifeFlashTimerRef.current);
+        lifeFlashTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Listen for analysis completion to show replay button
   useEffect(() => {
     const unsubscribe = onGameEvent('analysisComplete', () => {
       setShowReplayButton(true);
       setAnalysisAnimationComplete(true);
+      markSolutionShown();
     });
     return unsubscribe;
-  }, []);
+  }, [markSolutionShown]);
 
   // Listen for openAccount event (from LeaderboardView "Sign in to submit" button)
   useEffect(() => {
@@ -1491,19 +2355,34 @@ export default function Home() {
   }, [reviewAttemptIndex]);
 
   const handleRestart = useCallback(() => {
+    if (lifeFlashTimerRef.current !== null) {
+      window.clearTimeout(lifeFlashTimerRef.current);
+      lifeFlashTimerRef.current = null;
+    }
+    setLifeFlash(false);
     setIsPlaying(false);
     gameControlsRef.current?.restart();
+    resetSolutionFlowState();
     setShowShareCard(false);
+    setShowInlineResult(false);
+    setShowReplayButton(false);
+    setAnalysisAnimationComplete(false);
+    setSolutionShown(false);
     setLiveAttempts([]);
     setReviewAttemptIndex(null);
-  }, []);
+  }, [resetSolutionFlowState]);
 
   const [showSwipeHint, setShowSwipeHint] = useState(false);
 
   const handleBegin = useCallback(() => {
-    if (puzzleMode === 'daily' && !analyticsStartSentRef.current) {
+    if (playModeRef.current === 'trail') {
+      // Daily production run is a single scored run: once locked, Begin is not available.
+      if (puzzleMode === 'daily' && !puzzleLabel && trailResult && !debugModeRef.current) return;
+      gameControlsRef.current?.setHintsEnabled?.(false);
+    }
+    if (puzzleMode === 'daily' && !puzzleLabel && !analyticsStartSentRef.current) {
       analyticsStartSentRef.current = true;
-      api.analyticsStart({ date: todayNy }).catch(() => null);
+      api.analyticsStart({ date: todayNy, mode: playModeRef.current }).catch(() => null);
     }
     setIsPlaying(true);
     requestWakeLock();
@@ -1519,7 +2398,89 @@ export default function Home() {
         setShowSwipeHint(true);
       }
     }, 500);
-  }, [puzzleMode, requestWakeLock, todayNy]);
+  }, [puzzleMode, puzzleLabel, trailResult, requestWakeLock, todayNy]);
+
+  const handleDevModeChange = useCallback((nextMode: GameMode) => {
+    if (!IS_DEV_PLAY_MODE_ENV) return;
+    if (nextMode === playModeRef.current) return;
+    // Never switch modes mid-run.
+    if (isPlayingRef.current) return;
+
+    playModeRef.current = nextMode;
+    writeDevPlayMode(nextMode);
+    setPlayMode(nextMode);
+
+    // Reset transient UI state for the target mode's start screen.
+    setShowShareCard(false);
+    setShowInlineResult(false);
+    setTrailRunResult(null);
+    setReviewAttemptIndex(null);
+    if (lifeFlashTimerRef.current !== null) {
+      window.clearTimeout(lifeFlashTimerRef.current);
+      lifeFlashTimerRef.current = null;
+    }
+    setLifeFlash(false);
+    resetSolutionFlowState();
+    setSolutionShown(false);
+    setShowReplayButton(false);
+    setAnalysisAnimationComplete(false);
+    setShowSwipeHint(false);
+    pendingRestoreRef.current = null;
+    setHasPendingRestore(false);
+    setLiveAttempts([]);
+    setInitialStats(null);
+    setIsFreshCompletion(false);
+    setIsPlaying(false);
+
+    const scope = getStorageScope();
+    const scoredDailyContext = puzzleModeRef.current === 'daily' && !puzzleLabel;
+    if (scoredDailyContext) {
+      if (nextMode === 'trail') {
+        const storedTrail = getTodaysTrailResult(scope);
+        setTrailResult(storedTrail);
+        setTrailRunResult(null);
+        setPreviousResult(null);
+        setGameResult(null);
+        if (storedTrail) {
+          setInitialStats({
+            lives: DEFAULT_LIVES,
+            moveCount: storedTrail.moveCount,
+            currentAttemptMoves: storedTrail.moveCount,
+            elapsedTimeMs: 0,
+            penaltyTimeMs: 0,
+          });
+        }
+      } else {
+        const storedClassic = getTodaysResultForMode('classic', scope);
+        setTrailResult(getTodaysTrailResult(scope));
+        setTrailRunResult(null);
+        applyStoredResult(storedClassic);
+      }
+    } else {
+      // Dev seed or recent puzzle: clear any locked result attached to the loaded board.
+      setPreviousResult(null);
+      setGameResult(null);
+      setTrailResult(getTodaysTrailResult(scope));
+    }
+
+    setStats(getPlayerStats(scope, accountMe?.provider, nextMode));
+    fetchMeFresh(nextMode)
+      .then((freshMe) => {
+        setAccountMe(freshMe);
+        setStatsMe(freshMe as StatsModalMeData | null);
+        setStats(getPlayerStats(scope, freshMe?.provider, nextMode));
+        refreshStatsData();
+      })
+      .catch(() => null);
+
+    // Reset the existing Phaser scene to the fresh board in the new mode.
+    gameControlsRef.current?.setGameMode?.(nextMode);
+    gameControlsRef.current?.setHintsEnabled?.(nextMode === 'classic' ? hintsEnabledRef.current : false);
+    gameControlsRef.current?.setHintMode?.(hintModeRef.current);
+    if (nextMode === 'classic') {
+      gameControlsRef.current?.setMaxLives?.(devMaxLivesRef.current);
+    }
+  }, [accountMe?.provider, applyStoredResult, puzzleLabel, refreshStatsData, resetSolutionFlowState]);
 
   const handleDevSeedGenerate = useCallback(
     async (rawSeed?: string) => {
@@ -1573,6 +2534,7 @@ export default function Home() {
           setGameResult(null);
           setShowShareCard(false);
           setShowInlineResult(false);
+          setTrailRunResult(null);
           setPreviousResult(null);
           setInitialStats(null);
           setIsPlaying(false);
@@ -1619,6 +2581,7 @@ export default function Home() {
         setGameResult(null);
         setShowShareCard(false);
         setShowInlineResult(false);
+        setTrailRunResult(null);
         setPreviousResult(null);
         setInitialStats(null);
         setIsPlaying(false);
@@ -1640,9 +2603,33 @@ export default function Home() {
   );
 
   const handleLoadDaily = useCallback(() => {
+    pendingUrlSeedRef.current = null;
+    pendingUrlDateRef.current = null;
+    clearSeedParamFromUrl();
+    resetSolutionFlowState();
+    setSolutionShown(false);
+    setPuzzleMode('daily');
+    setRecentDate(null);
+    const activeMode = playModeRef.current;
     loadDailyPuzzle();
-    applyStoredResult(getTodaysResult());
-  }, [loadDailyPuzzle, applyStoredResult]);
+    if (activeMode === 'classic') {
+      applyStoredResult(getTodaysResultForMode('classic'));
+    } else {
+      // Production trail: never touch classic locks/in-progress or apply classic state.
+      setPreviousResult(null);
+      setGameResult(null);
+      setShowShareCard(false);
+      setShowInlineResult(false);
+      setIsPlaying(false);
+      setIsFreshCompletion(false);
+      pendingRestoreRef.current = null;
+      setHasPendingRestore(false);
+      setInitialStats(null);
+    }
+    setTrailResult(getTodaysTrailResult());
+    setTrailRunResult(null);
+    setStats(getPlayerStats(undefined, undefined, activeMode));
+  }, [loadDailyPuzzle, applyStoredResult, resetSolutionFlowState]);
 
   const loadRecentPuzzle = useCallback(
     async (date: string) => {
@@ -1660,12 +2647,15 @@ export default function Home() {
       debugModeRef.current = true;
       setPuzzleMode('recent');
       setRecentDate(trimmed);
+      clearSeedParamFromUrl();
 
       const puzzleNumberForDate = getPuzzleNumberFromNyDateString(trimmed);
       setPuzzleNumber(puzzleNumberForDate);
       setPuzzleLabel(null); // Use default puzzle number display
       setActiveSeed(trimmed);
       setSeedInput('');
+      resetSolutionFlowState();
+      setSolutionShown(false);
       setShowShareCard(false);
       setShowInlineResult(false);
       setIsFreshCompletion(false);
@@ -1675,6 +2665,7 @@ export default function Home() {
       setReviewAttemptIndex(null);
       setShowReplayButton(false);
       setAnalysisAnimationComplete(false);
+      setTrailRunResult(null);
       setPuzzle(null);
       setIsGameReady(false);
       setIsGenerating(true);
@@ -1682,13 +2673,14 @@ export default function Home() {
 
       // Check for in-progress state for this recent puzzle
       const scope = getStorageScope();
-      const inProgressState = getInProgressState(trimmed, scope);
+      const inProgressState = getInProgressState(trimmed, scope, playModeRef.current);
       if (inProgressState) {
         console.log('[RESUME] Found in-progress recent puzzle state, will restore after game ready');
         pendingRestoreRef.current = inProgressState;
         setHasPendingRestore(true);
         setInitialStats({
           lives: inProgressState.lives,
+          moveCount: inProgressState.moveCount,
           currentAttemptMoves: inProgressState.currentAttemptMoves,
           elapsedTimeMs: inProgressState.elapsedTimeMs,
           penaltyTimeMs: inProgressState.penaltyTimeMs,
@@ -1779,7 +2771,99 @@ export default function Home() {
     [selectedBackend, closenessThreshold],
   );
 
-  // Load pending recent puzzle after identity check completes
+  const loadSeedPuzzle = useCallback(
+    async (rawSeed: string) => {
+      const seed = rawSeed.trim();
+      if (!seed) return;
+
+      if (generationAbortRef.current && !generationAbortRef.current.signal.aborted) {
+        generationAbortRef.current.abort();
+      }
+      const abortController = new AbortController();
+      generationAbortRef.current = abortController;
+      inFlightSeedRef.current = seed;
+
+      debugModeRef.current = true;
+      setPuzzleMode('seed');
+      setRecentDate(null);
+      setPuzzleNumber(0);
+      setPuzzleLabel(formatSeedLabel(seed));
+      setActiveSeed(seed);
+      setSeedInput(seed);
+      resetSolutionFlowState();
+      setSolutionShown(false);
+      setShowShareCard(false);
+      setShowInlineResult(false);
+      setIsFreshCompletion(false);
+      setGameResult(null);
+      setPreviousResult(null);
+      setIsPlaying(false);
+      setReviewAttemptIndex(null);
+      setShowReplayButton(false);
+      setAnalysisAnimationComplete(false);
+      setShowSwipeHint(false);
+      setTrailRunResult(null);
+      pendingRestoreRef.current = null;
+      setHasPendingRestore(false);
+      setInitialStats(null);
+      setPuzzle(null);
+      setIsGameReady(false);
+      setGenerationProgress(null);
+
+      const cachedPuzzle = getCachedPuzzle(seed);
+      if (cachedPuzzle) {
+        setPuzzle(cachedPuzzle);
+        setRenderKey((prev) => prev + 1);
+        setIsGenerating(false);
+        setGenerationProgress(null);
+        generationAbortRef.current = null;
+        inFlightSeedRef.current = null;
+        return;
+      }
+
+      setIsGenerating(true);
+      try {
+        const progressHandler = (progress: GenerationProgress) => {
+          setGenerationProgress(progress);
+          setLastUsedBackend(progress.phase === 'kv' ? null : progress.phase);
+        };
+        const sharedPuzzle = await generatePuzzleParallel(
+          seed,
+          progressHandler,
+          'auto',
+          undefined,
+          abortController,
+          closenessThreshold
+        );
+        if (abortController.signal.aborted) return;
+        setPuzzle(sharedPuzzle);
+        setRenderKey((prev) => prev + 1);
+        cachePuzzle(seed, sharedPuzzle);
+      } catch (error) {
+        if (abortController.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+          return;
+        }
+        console.error('[Seed link] generation failed', error);
+        clearSeedParamFromUrl();
+        setPuzzleMode('daily');
+        debugModeRef.current = false;
+        setPuzzleLabel(null);
+        setRecentDate(null);
+        setSeedInput('');
+        await loadDailyPuzzle();
+      } finally {
+        if (generationAbortRef.current === abortController) {
+          generationAbortRef.current = null;
+          inFlightSeedRef.current = null;
+        }
+        setIsGenerating(false);
+        setGenerationProgress(null);
+      }
+    },
+    [closenessThreshold, loadDailyPuzzle],
+  );
+
+  // Load pending recent puzzle or shared seed after identity check completes
   useEffect(() => {
     if (!isIdentityChecked) return;
     const pendingSeed = pendingRecentLoadRef.current;
@@ -1787,13 +2871,28 @@ export default function Home() {
       pendingRecentLoadRef.current = null;
       loadRecentPuzzle(pendingSeed);
     }
-  }, [isIdentityChecked, loadRecentPuzzle]);
+    const pendingUrlSeed = pendingUrlSeedRef.current;
+    if (pendingUrlSeed) {
+      pendingUrlSeedRef.current = null;
+      loadSeedPuzzle(pendingUrlSeed);
+    }
+    const pendingUrlDate = pendingUrlDateRef.current;
+    if (pendingUrlDate) {
+      pendingUrlDateRef.current = null;
+      loadRecentPuzzle(pendingUrlDate);
+    }
+  }, [isIdentityChecked, loadRecentPuzzle, loadSeedPuzzle]);
 
   const returnToDaily = useCallback(() => {
+    pendingUrlSeedRef.current = null;
+    pendingUrlDateRef.current = null;
+    clearSeedParamFromUrl();
     debugModeRef.current = false;
     setPuzzleMode('daily');
     setRecentDate(null);
     setPuzzleLabel(null);
+    resetSolutionFlowState();
+    setSolutionShown(false);
     setShowShareCard(false);
     setShowInlineResult(false);
     setIsFreshCompletion(false);
@@ -1805,6 +2904,7 @@ export default function Home() {
     setShowReplayButton(false);
     setAnalysisAnimationComplete(false);
     setShowSwipeHint(false);
+    setTrailRunResult(null);
     pendingRestoreRef.current = null;
     setHasPendingRestore(false);
     setPuzzle(null);
@@ -1812,33 +2912,90 @@ export default function Home() {
 
     loadDailyPuzzle();
     const scope = getStorageScope();
-    const stored = getTodaysResult(scope);
-    applyStoredResult(stored);
+    const activeMode = playModeRef.current;
+    const storedTrail = getTodaysTrailResult(scope);
+    setTrailResult(storedTrail);
+    setStats(getPlayerStats(scope, accountMe?.provider, activeMode));
 
-    if (!stored) {
+    if (activeMode === 'classic') {
+      const stored = getTodaysResultForMode('classic', scope);
+      applyStoredResult(stored);
+      if (!stored) {
+        const todaySeed = getDailySeed(new Date());
+        const inProgressState = getInProgressState(todaySeed, scope, 'classic');
+        if (inProgressState) {
+          pendingRestoreRef.current = inProgressState;
+          setHasPendingRestore(true);
+          setInitialStats({
+            lives: inProgressState.lives,
+            currentAttemptMoves: inProgressState.currentAttemptMoves,
+            elapsedTimeMs: inProgressState.elapsedTimeMs,
+            penaltyTimeMs: inProgressState.penaltyTimeMs,
+          });
+        }
+      }
+    } else if (!storedTrail) {
+      // Production trail: restore trail in-progress only; classic state/in-progress untouched.
       const todaySeed = getDailySeed(new Date());
-      const inProgressState = getInProgressState(todaySeed, scope);
-      if (inProgressState) {
-        pendingRestoreRef.current = inProgressState;
+      const trailInProgressState = getInProgressState(todaySeed, scope, 'trail');
+      if (trailInProgressState) {
+        pendingRestoreRef.current = trailInProgressState;
         setHasPendingRestore(true);
         setInitialStats({
-          lives: inProgressState.lives,
-          currentAttemptMoves: inProgressState.currentAttemptMoves,
-          elapsedTimeMs: inProgressState.elapsedTimeMs,
-          penaltyTimeMs: inProgressState.penaltyTimeMs,
+          lives: DEFAULT_LIVES,
+          moveCount: trailInProgressState.moveCount,
+          currentAttemptMoves: trailInProgressState.currentAttemptMoves,
+          elapsedTimeMs: trailInProgressState.elapsedTimeMs,
+          penaltyTimeMs: trailInProgressState.penaltyTimeMs,
         });
       }
     }
-  }, [loadDailyPuzzle, applyStoredResult]);
+  }, [loadDailyPuzzle, applyStoredResult, accountMe?.provider]);
 
   const showAnalysis = useCallback(() => {
+    if (playModeRef.current === 'trail') {
+      gameControlsRef.current?.showAnalysis([]);
+      return;
+    }
     const attempts = gameResult?.attempts ?? previousResult?.attempts;
     if (attempts && gameControlsRef.current) {
       gameControlsRef.current.showAnalysis(attempts);
     }
   }, [gameResult?.attempts, previousResult?.attempts]);
 
+  const showDefaultResultView = useCallback(() => {
+    if (playModeRef.current === 'trail') {
+      showAnalysis();
+      return;
+    }
+    const failed = gameResult?.failed ?? (previousResult ? (previousResult.failed ?? !previousResult.completed) : false);
+    const attempts = gameResult?.attempts ?? previousResult?.attempts ?? liveAttempts ?? [];
+    if (!failed) {
+      setShowReplayButton(false);
+      setAnalysisAnimationComplete(false);
+      showAnalysis();
+      return;
+    }
+    if (solutionShown || hasPersistedSolutionShown()) {
+      setSolutionShown(true);
+      setShowReplayButton(false);
+      setAnalysisAnimationComplete(false);
+      showAnalysis();
+      return;
+    }
+    setSolutionShown(false);
+    setAnalysisAnimationComplete(false);
+    setShowReplayButton(true);
+    if (!deadFiguresShownRef.current) {
+      gameControlsRef.current?.showDeadFigures(attempts);
+      deadFiguresShownRef.current = true;
+    }
+  }, [showAnalysis, gameResult, previousResult, liveAttempts, solutionShown, hasPersistedSolutionShown]);
+
   const handleReplayAnalysis = useCallback(() => {
+    if (!solutionShown) {
+      markSolutionShown();
+    }
     setShowReplayButton(false); // Hide button while replaying
     setAnalysisAnimationComplete(false); // Reset animation state
     gameControlsRef.current?.replayAnalysis();
@@ -1846,19 +3003,21 @@ export default function Home() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-  }, []);
+  }, [solutionShown, markSolutionShown]);
 
   const handleGameReady = useCallback((controls: GameControls) => {
     gameControlsRef.current = controls;
     setIsGameReady(true);
-    controls.setHintsEnabled(hintsEnabledRef.current);
+    const isTrailMode = playModeRef.current === 'trail';
+    controls.setGameMode?.(playModeRef.current);
+    controls.setHintsEnabled(isTrailMode ? false : hintsEnabledRef.current);
     controls.setHintMode(hintModeRef.current);
 
     const me = readCachedMe();
     emitGameEvent('cosmeticsUpdate', me?.mode === 'user' && me.profile ? me.profile : { characterId: 'default', skinId: 'default' });
 
     // Sync dev tools maxLives setting if not default
-    if (devMaxLivesRef.current !== DEFAULT_LIVES) {
+    if (!isTrailMode && devMaxLivesRef.current !== DEFAULT_LIVES) {
       controls.setMaxLives(devMaxLivesRef.current);
     }
 
@@ -1875,19 +3034,20 @@ export default function Home() {
         return;
       } catch (error) {
         console.warn('[RESUME] Failed to restore in-progress state, clearing it', error);
-        clearInProgressState();
+        clearInProgressState(undefined, playModeRef.current);
         pendingRestoreRef.current = null;
         setHasPendingRestore(false);
         setInitialStats(null);
       }
     }
 
-    // If inline results are already visible (e.g., post-game), re-sync analysis
+    // If inline results are already visible (e.g., post-game), re-sync the result view
     if (showInlineResult) {
-      showAnalysis();
+      deadFiguresShownRef.current = false;
+      showDefaultResultView();
       setIsPlaying(false);
     }
-  }, [showAnalysis, showInlineResult, shouldPause]);
+  }, [showDefaultResultView, showInlineResult, shouldPause]);
 
   // If in-progress state is discovered after the game is ready, restore it here.
   useEffect(() => {
@@ -1905,7 +3065,7 @@ export default function Home() {
       return;
     } catch (error) {
       console.warn('[RESUME] Failed to restore late in-progress state, clearing it', error);
-      clearInProgressState();
+      clearInProgressState(undefined, playModeRef.current);
       pendingRestoreRef.current = null;
       setHasPendingRestore(false);
       setInitialStats(null);
@@ -1939,23 +3099,17 @@ export default function Home() {
   }, [isGameReady, isIdentityChecked]);
 
   const handleViewResult = useCallback(() => {
-    // Show analysis on the map; share card can be opened from the bottom button
-    showAnalysis();
     setShowInlineResult(true);
     setIsPlaying(false);
     setShowShareCard(false);
-    setAnalysisAnimationComplete(false); // Reset so animation plays fresh
-  }, [showAnalysis]);
+    deadFiguresShownRef.current = false;
+    showDefaultResultView();
+  }, [showDefaultResultView]);
 
   const handleShowShareCard = useCallback(() => {
-    // Only show analysis if already in inline result view
-    // (Don't transition if user is on "View Result" overlay - they can view analysis separately)
-    if (showInlineResult) {
-      showAnalysis();
-    }
     setIsPlaying(false);
     setShowShareCard(true);
-  }, [showAnalysis, showInlineResult]);
+  }, []);
 
   const handleStopGeneration = useCallback(() => {
     const controller = generationAbortRef.current;
@@ -2002,10 +3156,11 @@ export default function Home() {
     // 2. This is a fresh game completion (not just returning to a previous result)
     if (showInlineResult || isFreshCompletion) {
       setShowInlineResult(true);
-      showAnalysis();
+      setIsPlaying(false);
+      showDefaultResultView();
     }
     // Otherwise, return to "View Result" overlay state
-  }, [showAnalysis, showInlineResult, isFreshCompletion]);
+  }, [showDefaultResultView, showInlineResult, isFreshCompletion]);
 
   // Calculate progress percentage (works for both loading screen and dev tools)
   const progressPercent = generationProgress
@@ -2017,15 +3172,23 @@ export default function Home() {
 
   // Derived state
   const isRecentMode = puzzleMode === 'recent' && !!recentDate;
+  const isSeedMode = puzzleMode === 'seed';
+  const isUnscoredMode = isRecentMode || isSeedMode;
   const hasPuzzle = Boolean(puzzle);
   // Loading text priority: generating > no puzzle > puzzle loading/waiting
   const loadingText = isGenerating
-    ? (isRecentMode ? 'Loading recent puzzle...' : 'Generating daily puzzle...')
+    ? (isSeedMode ? 'Generating shared puzzle...' : isRecentMode ? 'Loading recent puzzle...' : 'Generating daily puzzle...')
     : !hasPuzzle
       ? 'Loading Mazle...'
       : 'Loading puzzle...';
   const displayOptimalMoves = puzzle?.optimalMoves ?? 10;
-  const isPostGame = hasPuzzle && !isPlaying && (!!gameResult || !!previousResult);
+  const trailLocked = isScoredDaily && !!trailResult;
+  const classicLocked = isScoredDaily && !!previousResult;
+  const activeLocked = playMode === 'trail' ? trailLocked : classicLocked;
+  const activeTrailResult: TrailResult | null = isScoredDaily ? trailResult : trailRunResult;
+  const isPostGame = hasPuzzle && !isPlaying && (
+    playMode === 'trail' ? (!!activeTrailResult || showShareCard) : (!!gameResult || !!previousResult)
+  );
   const shouldBlur =
     showShareCard ||
     showHelp ||
@@ -2033,9 +3196,12 @@ export default function Home() {
     showUiDevModal ||
     showMenu ||
     showLeaderboard ||
+    showHallOfFame ||
     showAccount ||
+    showRecentPuzzles ||
+    Boolean(recentShareResult) ||
     showDevTools ||
-    (hasPuzzle && !isPlaying && isGameReady && !showInlineResult);
+    (hasPuzzle && !isPlaying && !showInlineResult && !hasPendingRestore);
   const showLoader = !hasPuzzle || !isGameReady || !isIdentityChecked;
   const showControlsRow = showInlineResult && !showSwipeHint && !showShareCard;
 
@@ -2111,13 +3277,19 @@ export default function Home() {
               canStopGeneration={!!generationAbortRef.current}
               closenessThreshold={closenessThreshold}
               onClosenessThresholdChange={setClosenessThreshold}
+              playMode={playMode}
+              onPlayModeChange={handleDevModeChange}
+              playModeSwitchDisabled={isPlaying}
+              playModeDisabledReason="Finish or reset the current run to switch modes."
             />
           )}
 
           <div className={styles.gameCluster}>
-            {/* GameUI - invisible when View Result modal is showing, fades in after */}
-            <div className={`${styles.gameUiWrapper} ${(previousResult && !isPlaying && !showInlineResult && !showShareCard) ? styles.gameUiHidden : ''} ${showMenu ? styles.blurred : ''}`}>
+            {/* GameUI - hidden on locked start card, frozen in inline result */}
+            <div className={`${styles.gameUiWrapper} ${(activeLocked && !isPlaying && !showInlineResult && !showShareCard) ? styles.gameUiHidden : ''} ${showMenu ? styles.blurred : ''}`}>
               <GameUI
+                key={playMode}
+                mode={playMode}
                 puzzleNumber={puzzleNumber}
                 puzzleLabel={puzzleLabel ?? undefined}
                 optimalMoves={displayOptimalMoves}
@@ -2126,10 +3298,14 @@ export default function Home() {
                 initialState={initialStats ?? undefined}
                 frozen={isPostGame || !hasPuzzle}
                 maxLives={devMaxLives}
-                hintsEnabled={hintsEnabled}
-                onReviewAttempt={setReviewAttemptIndex}
-                reviewAttemptIndex={reviewAttemptIndex}
-                loading={(!hasPuzzle && !initialStats) || !isIdentityChecked || (!!previousResult && !initialStats)}
+                hintsEnabled={playMode === 'classic' ? hintsEnabled : false}
+                onReviewAttempt={playMode === 'classic' ? setReviewAttemptIndex : undefined}
+                reviewAttemptIndex={playMode === 'classic' ? reviewAttemptIndex : null}
+                loading={
+                  playMode === 'trail'
+                    ? ((!hasPuzzle && !initialStats) || !isIdentityChecked || (trailLocked && !initialStats))
+                    : ((!hasPuzzle && !initialStats) || !isIdentityChecked || (!!previousResult && !isPlaying && !initialStats))
+                }
                 analysisAnimationComplete={analysisAnimationComplete}
                 isResultModalActive={showShareCard}
               />
@@ -2144,6 +3320,7 @@ export default function Home() {
                   <PhaserGame
                     key={renderKey}
                     puzzle={puzzle}
+                    mode={playMode}
                     viewportWidth={baseWidth}
                     viewportHeight={baseHeight}
                     onReady={handleGameReady}
@@ -2160,17 +3337,67 @@ export default function Home() {
                   </div>
                 )}
 
+                {/* Keep darkOverlay mounted steadily under frameLoader so first reveal never pops */}
+                {hasPuzzle && mazeMaskUrl && (
+                  <div
+                    className={`${styles.darkOverlay} ${shouldBlur ? styles.darkOverlayVisible : ''}`}
+                    style={{ '--maze-mask': `url(${mazeMaskUrl})` } as CSSProperties}
+                  />
+                )}
+
                 {/* Game overlays - only shown when game is ready and loader is hidden */}
                 {puzzle && isGameReady && isIdentityChecked && (
                   <>
-                    <div className={`${styles.darkOverlay} ${shouldBlur ? styles.darkOverlayVisible : ''}`} />
                     {lifeFlash && <div className={styles.lifeFlash} />}
                     {!isPlaying && !showInlineResult && !showShareCard && (
                       <div
                         className={`${styles.startOverlay} ${showMenu ? styles.blurred : ''}`}
-                        onClick={previousResult ? handleViewResult : undefined}
+                        onClick={
+                          playMode === 'trail'
+                            ? (trailLocked ? handleViewResult : undefined)
+                            : (previousResult ? handleViewResult : undefined)
+                        }
                       >
-                        {previousResult ? (
+                        {playMode === 'trail' && trailLocked && trailResult ? (
+                          <div className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
+                            <p className={styles.previousResultTitle}>
+                              {'You completed today\u2019s puzzle!'}
+                            </p>
+                            <div className={styles.previousResultStats}>
+                              <div className={styles.previousResultAttempts}>
+                                <span className={styles.previousResultAttemptsValue}>
+                                  {trailResult.moveCount}/{trailResult.par}
+                                </span>
+                                <span className={styles.previousResultAttemptsLabel}>
+                                  {trailResult.cleanPar ? 'clean par' : 'moves/par'}
+                                </span>
+                              </div>
+                              <div className={styles.previousResultCharacter}>
+                                <ResultCharacter completed />
+                              </div>
+                              <div className={styles.previousResultTimeBlock}>
+                                <span className={styles.previousResultTimeValue}>
+                                  {formatTime(trailResult.activeTimeMs ?? 0)}
+                                </span>
+                                <span className={styles.previousResultTimeLabel}>time</span>
+                              </div>
+                            </div>
+                            <div className={styles.previousResultActions}>
+                              <button onClick={handleViewResult} className={styles.viewResultButtonFull}>
+                                View Result
+                              </button>
+                              <button
+                                onClick={handleShowShareCard}
+                                className={styles.shareButton}
+                              >
+                                Share
+                              </button>
+                            </div>
+                            <p className={styles.previousResultCountdown}>
+                              Next puzzle in {formatCountdown(nextPuzzleCountdown)}
+                            </p>
+                          </div>
+                        ) : playMode === 'classic' && previousResult ? (
                           <div className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
                             <p className={styles.previousResultTitle}>
                               {previousResult.completed
@@ -2187,56 +3414,7 @@ export default function Home() {
                                 <span className={styles.previousResultAttemptsLabel}>tries</span>
                               </div>
                               <div className={styles.previousResultCharacter}>
-                                {previousResult.completed ? (
-                                  <svg viewBox="0 -16 64 80" className={styles.previousResultCharacterSvg}>
-                                    {/* Shadow */}
-                                    <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
-                                    {/* Body */}
-                                    <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
-                                    {/* Eyes */}
-                                    <circle cx="26" cy="24" r="6" fill="white" />
-                                    <circle cx="38" cy="24" r="6" fill="white" />
-                                    {/* Pupils */}
-                                    <circle cx="28" cy="24" r="3" fill="black" />
-                                    <circle cx="40" cy="24" r="3" fill="black" />
-                                    {/* Crown */}
-                                    <g className={styles.crownGroup}>
-                                      <path
-                                        d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
-                                        fill="#FFE082"
-                                        stroke="#FFE082"
-                                        strokeWidth="8"
-                                        strokeLinejoin="round"
-                                        transform="translate(0, -6)"
-                                        className={styles.crownGlow}
-                                        filter="url(#softGlowOverlay)"
-                                      />
-                                      <path
-                                        d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
-                                        fill="#FFD700"
-                                        stroke="#DAA520"
-                                        strokeWidth="1.5"
-                                        strokeLinejoin="round"
-                                        transform="translate(0, -6)"
-                                      />
-                                    </g>
-                                    <defs>
-                                      <filter id="softGlowOverlay" x="-100%" y="-100%" width="300%" height="300%">
-                                        <feGaussianBlur stdDeviation="6" result="coloredBlur" />
-                                      </filter>
-                                    </defs>
-                                  </svg>
-                                ) : (
-                                  <svg viewBox="0 0 64 64" className={styles.previousResultCharacterSvg}>
-                                    {/* Shadow */}
-                                    <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
-                                    {/* Body */}
-                                    <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
-                                    {/* Dead Eyes (X shapes) */}
-                                    <path d="M22 20 L30 28 M30 20 L22 28" stroke="white" strokeWidth="3" strokeLinecap="round" />
-                                    <path d="M34 20 L42 28 M42 20 L34 28" stroke="white" strokeWidth="3" strokeLinecap="round" />
-                                  </svg>
-                                )}
+                                <ResultCharacter completed={previousResult.completed} />
                               </div>
                               <div className={styles.previousResultTimeBlock}>
                                 <span className={styles.previousResultTimeValue}>
@@ -2298,7 +3476,7 @@ export default function Home() {
                           setReplayHeld(false);
                         }}
                       >
-                        Replay Solution
+                        {solutionShown ? 'Replay Solution' : 'Show Solution'}
                       </button>
                     )}
                   </>
@@ -2308,11 +3486,11 @@ export default function Home() {
 
             <div className={`${styles.controlsArea} ${showMenu ? styles.blurred : ''}`}>
               {/* Controls row - for daily (post-game) or recent mode (always) */}
-              {(showControlsRow || isRecentMode) && !showShareCard && (
+              {(showControlsRow || isUnscoredMode) && !showShareCard && (
                 <div
                   className={`${styles.controlsRow} ${styles.controlsRowVisible}`}
                 >
-                  {isRecentMode ? (
+                  {isUnscoredMode ? (
                     <>
                       {!isPlaying && !hasPendingRestore && (
                         <button
@@ -2352,7 +3530,7 @@ export default function Home() {
                       <button
                         className={styles.iconButton}
                         onClick={() => {
-                          setStats(getPlayerStats());
+                          setStats(getPlayerStats(undefined, undefined, playModeRef.current));
                           setShowStats(true);
                         }}
                         aria-label="Statistics"
@@ -2416,14 +3594,14 @@ export default function Home() {
           open={showMenu}
           onClose={() => setShowMenu(false)}
           onOpenStats={() => {
-            setStats(getPlayerStats());
+            setStats(getPlayerStats(undefined, undefined, playModeRef.current));
             setShowStats(true);
           }}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
           onOpenHallOfFame={() => setShowHallOfFame(true)}
           onOpenAccount={() => setShowAccount(true)}
           onOpenRecentPuzzles={() => {
-            setStats(getPlayerStats());
+            setStats(getPlayerStats(undefined, undefined, playModeRef.current));
             setShowRecentPuzzles(true);
           }}
           triggerButtonRef={menuButtonRef}
@@ -2435,7 +3613,7 @@ export default function Home() {
           onClose={() => setShowLeaderboard(false)}
           open={showLeaderboard}
         >
-          <LeaderboardView />
+          <LeaderboardView initialSurface={playMode} />
           <AdSlot placement="leaderboard" />
         </OverlayShell>
 
@@ -2446,7 +3624,7 @@ export default function Home() {
             variant="overlay"
             onClose={() => setShowHallOfFame(false)}
           >
-            <HallOfFameView />
+            <HallOfFameView mode={playMode} />
             <AdSlot placement="leaderboard" />
           </OverlayShell>
         )}
@@ -2458,34 +3636,65 @@ export default function Home() {
             variant="overlay"
             onClose={() => setShowAccount(false)}
           >
-            <AccountView />
+            <AccountView mode={playMode} />
             <AdSlot placement="account" />
           </OverlayShell>
         )}
 
-        {showShareCard && gameResult && puzzle && (
+        {showShareCard && puzzle && playMode === 'trail' && activeTrailResult && (
           <ShareCard
             puzzleNumber={puzzleNumber}
             puzzleLabel={puzzleLabel ?? undefined}
-            analyticsDate={isRecentMode ? undefined : todayNy}
+            shareUrl={buildShareUrl(activeSeed)}
+            analyticsDate={isUnscoredMode ? undefined : todayNy}
+            mode="trail"
+            trailResult={activeTrailResult}
+            timeMs={activeTrailResult.activeTimeMs}
+            optimalMoves={activeTrailResult.par}
+            onClose={handleCloseShareCard}
+            countdownText={isUnscoredMode ? undefined : `Next puzzle in ${formatCountdown(nextPuzzleCountdown)}`}
+            secondaryActionLabel={isUnscoredMode ? 'Back to Today' : 'Recent Puzzles'}
+            onSecondaryAction={
+              isUnscoredMode
+                ? returnToDaily
+                : () => {
+                  setStats(getPlayerStats(undefined, undefined, playModeRef.current));
+                  setShowRecentPuzzles(true);
+                }
+            }
+            footerText={
+              isUnscoredMode
+                ? 'Today’s puzzle is waiting.'
+                : `Play the last ${RECENT_PUZZLE_DAYS} days of puzzles`
+            }
+          />
+        )}
+
+        {showShareCard && gameResult && puzzle && playMode === 'classic' && (
+          <ShareCard
+            puzzleNumber={puzzleNumber}
+            puzzleLabel={puzzleLabel ?? undefined}
+            shareUrl={buildShareUrl(activeSeed)}
+            analyticsDate={isUnscoredMode ? undefined : todayNy}
+            mode="classic"
             timeMs={gameResult.timeMs}
             optimalMoves={puzzle.optimalMoves}
             failed={gameResult.failed}
             attempts={gameResult.attempts}
             maxLives={devMaxLives}
             onClose={handleCloseShareCard}
-            countdownText={isRecentMode ? undefined : `Next puzzle in ${formatCountdown(nextPuzzleCountdown)}`}
-            secondaryActionLabel={isRecentMode ? 'Back to Today' : 'Recent Puzzles'}
+            countdownText={isUnscoredMode ? undefined : `Next puzzle in ${formatCountdown(nextPuzzleCountdown)}`}
+            secondaryActionLabel={isUnscoredMode ? 'Back to Today' : 'Recent Puzzles'}
             onSecondaryAction={
-              isRecentMode
+              isUnscoredMode
                 ? returnToDaily
                 : () => {
-                  setStats(getPlayerStats());
+                  setStats(getPlayerStats(undefined, undefined, 'classic'));
                   setShowRecentPuzzles(true);
                 }
             }
             footerText={
-              isRecentMode
+              isUnscoredMode
                 ? 'Today’s puzzle is waiting.'
                 : `Play the last ${RECENT_PUZZLE_DAYS} days of puzzles`
             }
@@ -2502,21 +3711,39 @@ export default function Home() {
               setRecentShareResult(result);
               // Don't close modal - ShareCard will appear on top
             }}
-            dailyInProgress={!previousResult && (hasPendingRestore || isPlaying)}
+            dailyInProgress={!activeLocked && (hasPendingRestore || isPlaying)}
           />
         )}
 
         {recentShareResult && (
           <div style={{ position: 'relative', zIndex: 1001 }}>
-            <ShareCard
-              puzzleNumber={recentShareResult.puzzleNumber}
-              timeMs={recentShareResult.timeMs}
-              optimalMoves={recentShareResult.optimalMoves ?? 10}
-              failed={recentShareResult.failed}
-              attempts={recentShareResult.attempts}
-              maxLives={recentShareResult.attemptsUsed ? Math.max(DEFAULT_LIVES, recentShareResult.attemptsUsed) : DEFAULT_LIVES}
-              onClose={() => setRecentShareResult(null)}
-            />
+            {recentShareResult.mode === 'trail' ? (
+              <ShareCard
+                mode="trail"
+                puzzleNumber={recentShareResult.puzzleNumber}
+                shareUrl={buildShareUrl(recentShareResult.seed ?? recentShareResult.date ?? '')}
+                trailResult={{
+                  activeTimeMs: recentShareResult.timeMs,
+                  moveCount: recentShareResult.moveCount,
+                  par: recentShareResult.par ?? recentShareResult.optimalMoves ?? 10,
+                  cleanPar: recentShareResult.cleanPar,
+                }}
+                timeMs={recentShareResult.timeMs}
+                optimalMoves={recentShareResult.par ?? recentShareResult.optimalMoves ?? 10}
+                onClose={() => setRecentShareResult(null)}
+              />
+            ) : (
+              <ShareCard
+                puzzleNumber={recentShareResult.puzzleNumber}
+                shareUrl={buildShareUrl(recentShareResult.seed ?? recentShareResult.date ?? '')}
+                timeMs={recentShareResult.timeMs}
+                optimalMoves={recentShareResult.optimalMoves ?? 10}
+                failed={recentShareResult.failed}
+                attempts={recentShareResult.attempts}
+                maxLives={recentShareResult.attemptsUsed ? Math.max(DEFAULT_LIVES, recentShareResult.attemptsUsed) : DEFAULT_LIVES}
+                onClose={() => setRecentShareResult(null)}
+              />
+            )}
           </div>
         )}
 
@@ -2525,7 +3752,7 @@ export default function Home() {
             open={showUiDevModal}
             onClose={() => setShowUiDevModal(false)}
             onOpenStats={() => {
-              setStats(getPlayerStats());
+              setStats(getPlayerStats(undefined, undefined, playModeRef.current));
               setShowStats(true);
               setShowUiDevModal(false);
             }}
@@ -2542,14 +3769,18 @@ export default function Home() {
               setShowUiDevModal(false);
             }}
             onApplyTodayResult={(kind) => applyTodayResultForUiDev(kind)}
+            playMode={playMode}
+            onPlayModeChange={handleDevModeChange}
+            playModeSwitchDisabled={isPlaying}
+            playModeDisabledReason="Finish or reset the current run to switch modes."
           />
         )}
 
         {showStats && stats && (
-          <StatsModal stats={stats} me={statsMe} accountHistory={statsAccountHistory} onClose={() => setShowStats(false)} />
+          <StatsModal stats={stats} me={statsMe} accountHistory={statsAccountHistory} mode={playMode} onClose={() => setShowStats(false)} />
         )}
 
-        {showHelp && <HelpModal onClose={() => setShowHelp(false)} hintsEnabled={hintsEnabled} />}
+        {showHelp && <HelpModal onClose={() => setShowHelp(false)} hintsEnabled={hintsEnabled} mode={playMode} />}
       </main>
     </ErrorBoundary>
   );

@@ -55,7 +55,7 @@ export async function PATCH(request: Request) {
         }
         return res;
     } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to update profile';
-        return jsonError(500, 'PROFILE_FAILED', message);
+        console.error('[profile] failed', err);
+        return jsonError(500, 'PROFILE_FAILED', 'Failed to update profile.');
     }
 }

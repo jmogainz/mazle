@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { getToken } from 'next-auth/jwt';
 import { ensureDbSchema, getDbPool } from './db';
 import { env } from './env';
-import { ensureUserSettings } from './account';
+import { ensureUserSettings, TRAIL_MIN_ACTIVE_TIME_MS } from './account';
 import { getLeaderboardRedis } from './redis';
 import {
   encodeLeaderboardScore,
@@ -362,13 +362,56 @@ async function migrateTodayLeaderboardIfPresent(identity: { userId: string; gues
   }
 }
 
-async function autoSubmitTodayIfEnabled(identity: { userId: string; userDisplayName: string }): Promise<void> {
-  const redis = getLeaderboardRedis();
-  if (!redis) return;
+async function autoSubmitTrailTodayIfEnabled(identity: { userId: string }): Promise<void> {
+  const { getNewYorkDateString, getPuzzleNumberFromNyDateString } = await import('@/game/puzzleGenerator');
+  const date = getNewYorkDateString();
+  await ensureDbSchema();
+  const pool = getDbPool();
+  const dailyRes = await pool.query<{
+    completed: boolean;
+    time_ms: number | null;
+    move_count: number | null;
+    par: number | null;
+  }>(
+    `select completed, time_ms, move_count, par
+     from daily_results
+     where user_id=$1 and date=$2::date and mode='trail' and is_recent = false`,
+    [identity.userId, date]
+  );
+  if ((dailyRes.rowCount ?? 0) === 0) return;
+  const daily = dailyRes.rows[0]!;
+  if (!daily.completed || daily.time_ms == null || daily.move_count == null || daily.par == null) return;
+  if (daily.time_ms < TRAIL_MIN_ACTIVE_TIME_MS) return;
 
+  const { getExpectedParForDate } = await import('./puzzles');
+  const expectedPar = await getExpectedParForDate(date).catch(() => null);
+  if (expectedPar == null || daily.par !== expectedPar || daily.move_count < expectedPar) return;
+
+  const { ensureTrailLeaderboardSchema } = await import('./trailLeaderboard');
+  await ensureTrailLeaderboardSchema();
+  const cleanPar = daily.move_count === daily.par;
+  await pool.query(
+    `insert into trail_leaderboard_submissions
+       (date, user_id, active_time_ms, move_count, par, clean_par, puzzle_number, seed, submitted_at)
+     values ($1::date, $2::uuid, $3, $4, $5, $6, $7, $8, now())
+     on conflict (date, user_id) do nothing`,
+    [date, identity.userId, daily.time_ms, daily.move_count, daily.par, cleanPar, getPuzzleNumberFromNyDateString(date), date]
+  );
+}
+
+async function autoSubmitTodayIfEnabled(identity: { userId: string; userDisplayName: string }): Promise<void> {
   // Check if user has auto-submit enabled (default true for new accounts)
   const settings = await ensureUserSettings(identity.userId);
   if (!settings.leaderboardAutoSubmit) return;
+
+  // Trail board is DB-backed (no Redis needed).
+  await autoSubmitTrailTodayIfEnabled(identity).catch((e) => {
+    console.log(`[LINK] autoSubmitTrailTodayIfEnabled error:`, e);
+    return null;
+  });
+
+  const redis = getLeaderboardRedis();
+  if (!redis) return;
 
   const { getNewYorkDateString } = await import('@/game/puzzleGenerator');
   const date = getNewYorkDateString();
@@ -380,12 +423,12 @@ async function autoSubmitTodayIfEnabled(identity: { userId: string; userDisplayN
   const existingMember = await redis.hget<string>(indexKey, userKey);
   if (existingMember) return;
 
-  // Check if user has a completed result for today
+  // Check if user has a completed classic result for today
   const pool = getDbPool();
   const dailyRes = await pool.query<{ completed: boolean; time_ms: number | null; attempts_used: number | null }>(
     `select completed, time_ms, attempts_used
      from daily_results
-     where user_id=$1 and date=$2::date`,
+     where user_id=$1 and date=$2::date and mode='classic' and is_recent = false`,
     [identity.userId, date]
   );
 

@@ -793,7 +793,8 @@
 .gameUiWrapper {
   width: 100%;
   opacity: 1;
-  transition: opacity 0.3s ease-out;
+  filter: blur(0px);
+  transition: opacity 0.3s ease-out, filter 0.2s ease-out;
   margin-bottom: var(--game-gap-top);
   position: relative;
   z-index: 101;
@@ -865,10 +866,16 @@
   border-radius: 10px;
   overflow: visible;
   /* Changed from hidden to visible for the arrow */
-  max-width: min(var(--game-size, 520px), calc(100vw - 1rem));
-  max-height: var(--game-size, 520px);
-  width: var(--game-size, 520px);
-  height: var(--game-size, 520px);
+  --frame-size: min(var(--game-size, 520px), calc(100vw - 1rem));
+  --board-inset-top: 5.06%;
+  --board-inset-x: 5.86%;
+  --board-inset-bottom: 6.67%;
+  --board-radius: 1.7%;
+  width: var(--frame-size);
+  height: var(--frame-size);
+  max-width: none;
+  max-height: none;
+  aspect-ratio: 1 / 1;
   /* inline-flex makes it shrink to content size */
   display: inline-flex;
   align-items: center;
@@ -879,6 +886,11 @@
 /* Hide canvas while loader is visible */
 .gameFrameLoading :global(canvas) {
   visibility: hidden;
+  transition: none;
+}
+
+.gameFrameLoading .darkOverlay {
+  transition: none;
 }
 
 /* Canvas styling - ensure canvas defines the frame size */
@@ -892,30 +904,42 @@
   transition: filter 0.2s ease-out;
 }
 
-/* Dark overlay on top of canvas (gets blurred with canvas) */
+/* Blur the board itself so no sharp pixels survive at the rim. Blur the
+   dim layer outside its mask so the feather can extend beyond the contour. */
+.gameFrameBlurred :global(canvas),
+.darkOverlayVisible {
+  filter: blur(12px);
+}
+
 .darkOverlay {
   position: absolute;
-  inset: 8px;
-  background: rgba(0, 0, 0, 0.25);
-  border-radius: 6px;
+  inset: 0;
   z-index: 1;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.2s ease-out, filter 0.2s ease-out;
 }
 
+.darkOverlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  -webkit-mask: var(--maze-mask, none) center / 100% 100% no-repeat;
+  mask: var(--maze-mask, none) center / 100% 100% no-repeat;
+}
+
 .darkOverlayVisible {
   opacity: 1;
 }
 
-/* Blur both the canvas AND dark overlay (so overlay edges are also blurred) */
-.gameFrameBlurred :global(canvas),
-.gameFrameBlurred .darkOverlay {
-  filter: blur(12px);
-}
-
 /* General blur class for UI elements */
-.blurred {
+.blurred,
+.gameUiWrapper.blurred,
+.gameArea.blurred,
+.controlsArea.blurred,
+.startOverlay.blurred,
+.frameLoader.blurred {
   filter: blur(2px);
   transition: filter 0.2s ease-out;
 }
@@ -923,12 +947,15 @@
 /* Life flash overlay */
 .lifeFlash {
   position: absolute;
-  inset: 0;
+  top: var(--board-inset-top);
+  right: var(--board-inset-x);
+  bottom: var(--board-inset-bottom);
+  left: var(--board-inset-x);
   background: #ef476f;
   pointer-events: none;
   z-index: 15;
   animation: flashFade 0.5s ease-in-out 3;
-  border-radius: 10px;
+  border-radius: var(--board-radius);
   overflow: hidden;
 }
 
@@ -953,6 +980,8 @@
   justify-content: center;
   z-index: 10;
   border-radius: 10px;
+  filter: blur(0px);
+  transition: filter 0.2s ease-out;
 }
 
 /* Controls area - fixed height slot for share button */
@@ -965,7 +994,8 @@
   margin-top: var(--game-gap-bottom);
   padding-top: 4px;
   padding-bottom: 4px;
-  transition: min-height 0.15s ease-out;
+  filter: blur(0px);
+  transition: min-height 0.15s ease-out, filter 0.2s ease-out;
   position: relative;
 }
 
@@ -1262,6 +1292,8 @@
   background: var(--color-background);
   border-radius: 10px;
   z-index: 10;
+  filter: blur(0px);
+  transition: filter 0.2s ease-out;
 }
 
 .loadingSpinner {

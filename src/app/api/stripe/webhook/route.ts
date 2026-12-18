@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import type { PoolClient } from 'pg';
-import { grantAdventureRefillPurchase, revokeAdventureRefillPurchase } from '@/lib/server/adventure';
-import { stripeAdventureRefillPackByPriceId } from '@/lib/server/adventurePurchases';
 import { ensureDbSchema, getDbPool } from '@/lib/server/db';
 import { jsonError } from '@/lib/server/responses';
 import {
@@ -125,7 +123,6 @@ export async function POST(request: Request) {
 
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const session = event.data.object as Stripe.Checkout.Session;
-      const isAdventureRefill = session.metadata?.purchase_type === 'adventure_refill';
       const archivePriceId = session.metadata?.price_id;
       const configuredLifetimePriceId = stripeLifetimePriceId();
       const configuredMonthlyPriceId = stripeMonthlyPriceId();
@@ -134,7 +131,7 @@ export async function POST(request: Request) {
         (session.mode === 'subscription' && !!configuredMonthlyPriceId && archivePriceId === configuredMonthlyPriceId);
       // A Stripe account may emit unrelated Checkout events. Receipt-only is the
       // safe behavior unless the session matches a product configured by Mazle.
-      if (!isAdventureRefill && !isArchiveCheckout) {
+      if (!isArchiveCheckout) {
         console.log(`[Stripe Webhook] Ignoring unrelated checkout session ${session.id}`);
       } else {
         const userId = session.metadata?.user_id;
@@ -142,36 +139,11 @@ export async function POST(request: Request) {
           throw new WebhookValidationError('MISSING_USER', 'Missing user_id in checkout session metadata.');
         }
 
-        if (isAdventureRefill) {
-          if (session.mode !== 'payment') {
-            throw new WebhookValidationError('INVALID_PURCHASE_MODE', 'Adventure refill checkout must be a payment.');
-          }
-          if (session.payment_status === 'paid') {
-            const pack = stripeAdventureRefillPackByPriceId(session.metadata?.price_id);
-            if (!pack || pack.id !== session.metadata?.pack_id) {
-              throw new Error('Adventure refill checkout references an unconfigured Stripe price.');
-            }
-            const paymentIntentId = typeof session.payment_intent === 'string'
-              ? session.payment_intent
-              : session.payment_intent?.id ?? null;
-            await grantAdventureRefillPurchase(client, {
-              userId,
-              provider: 'stripe',
-              externalTransactionId: session.id,
-              providerPaymentId: paymentIntentId,
-              productId: pack.priceId,
-              ticketCount: pack.ticketCount,
-              providerEventId: event.id,
-              metadata: { packId: pack.id, paymentStatus: session.payment_status },
-            });
-          }
-        } else {
-          await upsertPurchaseForSession(client, userId, session);
-          // Lifetime purchases grant only after Stripe reports paid. Subscriptions
-          // remain driven by their subscription lifecycle events below.
-          if (session.mode === 'payment' && session.payment_status === 'paid') {
-            await grantEntitlements(client, userId, null, 'stripe');
-          }
+        await upsertPurchaseForSession(client, userId, session);
+        // Lifetime purchases grant only after Stripe reports paid. Subscriptions
+        // remain driven by their subscription lifecycle events below.
+        if (session.mode === 'payment' && session.payment_status === 'paid') {
+          await grantEntitlements(client, userId, null, 'stripe');
         }
       }
     }
@@ -206,20 +178,6 @@ export async function POST(request: Request) {
           ? endedAt ?? periodEnd ?? new Date()
           : periodEnd;
         await grantEntitlements(client, finalUserId, expiresAt, 'stripe_subscription');
-      }
-    }
-
-    if (event.type === 'charge.refunded') {
-      const charge = event.data.object as Stripe.Charge;
-      const paymentIntentId = typeof charge.payment_intent === 'string'
-        ? charge.payment_intent
-        : charge.payment_intent?.id ?? null;
-      if (paymentIntentId && charge.refunded && charge.amount_refunded >= charge.amount) {
-        await revokeAdventureRefillPurchase(client, {
-          provider: 'stripe',
-          providerPaymentId: paymentIntentId,
-          providerEventId: event.id,
-        });
       }
     }
 

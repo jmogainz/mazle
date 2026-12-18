@@ -1,5 +1,6 @@
 import { fetchJson } from './http';
 import { getGuestDisplayName } from '@/utils/storage';
+import type { GameMode } from '@/game/types';
 import type {
   ArchiveDaysResponse,
   ArchiveOfferResponse,
@@ -16,6 +17,12 @@ import type {
   LeaderboardSubmitResponse,
   LeaderboardTopResponse,
   MeResponse,
+  TrailLeaderboardAroundResponse,
+  TrailLeaderboardBoard,
+  TrailLeaderboardMeResponse,
+  TrailLeaderboardSubmitRequest,
+  TrailLeaderboardSubmitResponse,
+  TrailLeaderboardTopResponse,
   ProfileUpdateRequest,
   ProfileUpdateResponse,
   ResultsDayResponse,
@@ -35,9 +42,10 @@ import type {
 } from './types';
 
 export const api = {
-  me: async (): Promise<MeResponse> => {
+  me: async (mode?: GameMode): Promise<MeResponse> => {
     const guestName = getGuestDisplayName();
     const params = new URLSearchParams();
+    if (mode) params.set('mode', mode);
     if (guestName) params.set('guestName', guestName);
     // Send guest prefs so new accounts inherit them on first creation
     try {
@@ -94,6 +102,50 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  trailLeaderboardTop: async (
+    date: string,
+    board: TrailLeaderboardBoard = 'fastest',
+    limit = 50,
+    offset = 0
+  ): Promise<TrailLeaderboardTopResponse> => {
+    const params = new URLSearchParams({
+      date,
+      board,
+      limit: String(limit),
+      offset: String(offset),
+    });
+    return fetchJson(`/api/trail/leaderboard/top?${params.toString()}`, { method: 'GET' });
+  },
+
+  trailLeaderboardMe: async (
+    date: string,
+    board: TrailLeaderboardBoard = 'fastest'
+  ): Promise<TrailLeaderboardMeResponse> =>
+    fetchJson(
+      `/api/trail/leaderboard/me?date=${encodeURIComponent(date)}&board=${encodeURIComponent(board)}`,
+      { method: 'GET' }
+    ),
+
+  trailLeaderboardAround: async (
+    date: string,
+    board: TrailLeaderboardBoard = 'fastest',
+    rank = 1,
+    window = 5
+  ): Promise<TrailLeaderboardAroundResponse> =>
+    fetchJson(
+      `/api/trail/leaderboard/around?date=${encodeURIComponent(date)}&board=${encodeURIComponent(board)}&rank=${rank}&window=${window}`,
+      { method: 'GET' }
+    ),
+
+  trailLeaderboardSubmit: async (
+    body: TrailLeaderboardSubmitRequest
+  ): Promise<TrailLeaderboardSubmitResponse> =>
+    fetchJson('/api/trail/leaderboard/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+
   resultsRecord: async (body: ResultsRecordRequest): Promise<ResultsRecordResponse> =>
     fetchJson('/api/results/record', {
       method: 'POST',
@@ -122,11 +174,18 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  resultsDay: async (date?: string): Promise<ResultsDayResponse> =>
-    fetchJson(`/api/results/day${date ? `?date=${encodeURIComponent(date)}` : ''}`, { method: 'GET' }),
+  resultsDay: async (date?: string, mode?: GameMode): Promise<ResultsDayResponse> => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (mode) params.set('mode', mode);
+    const qs = params.toString();
+    return fetchJson(`/api/results/day${qs ? `?${qs}` : ''}`, { method: 'GET' });
+  },
 
-  resultsHistory: async (): Promise<ResultsHistoryResponse> =>
-    fetchJson('/api/results/history', { method: 'GET' }),
+  resultsHistory: async (mode?: GameMode | 'all'): Promise<ResultsHistoryResponse> => {
+    const qs = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+    return fetchJson(`/api/results/history${qs}`, { method: 'GET' });
+  },
 
   resultsImport: async (body: ResultsImportRequest): Promise<ResultsImportResponse> =>
     fetchJson('/api/results/import', {
@@ -135,8 +194,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  hallOfFamePodium: async (date: string): Promise<HallOfFamePodiumResponse> =>
-    fetchJson(`/api/hall-of-fame/podium?date=${encodeURIComponent(date)}`, { method: 'GET' }),
+  hallOfFamePodium: async (date: string, mode?: GameMode): Promise<HallOfFamePodiumResponse> => {
+    const params = new URLSearchParams({ date });
+    if (mode) params.set('mode', mode);
+    return fetchJson(`/api/hall-of-fame/podium?${params.toString()}`, { method: 'GET' });
+  },
 
   settingsUpdate: async (body: SettingsUpdateRequest): Promise<SettingsUpdateResponse> =>
     fetchJson('/api/settings', {

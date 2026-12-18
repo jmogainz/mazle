@@ -1,6 +1,6 @@
 .header {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-items: center;
   padding: calc(0.5rem * var(--ui-scale)) 1rem;
@@ -43,6 +43,8 @@
 }
 
 .puzzleInfo {
+  display: block;
+  max-width: 100%;
   font-family: var(--font-nunito, 'Nunito', var(--font-system));
   font-size: calc(0.9rem * var(--ui-scale));
   font-weight: 700;
@@ -50,14 +52,21 @@
   letter-spacing: 0.15em;
   text-transform: uppercase;
   opacity: 0.65;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .puzzleInfoRow {
   display: flex;
   justify-content: center;
-  grid-column: 2;
+  align-items: center;
+  grid-column: 1 / -1;
   grid-row: 2;
+  width: 100%;
+  min-width: 0;
   margin-top: calc(0.1rem * var(--ui-scale));
+  pointer-events: none;
 }
 
 /* Shimmer skeleton animation */
@@ -136,27 +145,6 @@
   transform: scale(0.92);
 }
 
-.adventureButton {
-  color: #2e83b8;
-}
-
-.adventureDot {
-  position: absolute;
-  top: 1px;
-  right: -2px;
-  min-width: 20px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  padding: 0 4px;
-  color: #fff;
-  border: 2px solid var(--color-background);
-  border-radius: 999px;
-  background: #f05b64;
-  font-size: 0.48rem;
-  font-weight: 900;
-  line-height: 1;
-}
 
 .themeToggle {
   display: inline-flex;
@@ -269,4 +257,24 @@
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+
+@media (max-width: 360px) {
+  .header {
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+  }
+
+  .logoText {
+    font-size: calc(1.85rem * var(--ui-scale));
+  }
+
+  .rightSection {
+    gap: 0.25rem;
+  }
+
+  .rightSection button {
+    width: 40px;
+  }
 }

@@ -44,34 +44,12 @@ export default class ErrorBoundary extends Component<Props, State> {
         }}>
           <h2 style={{ color: '#ff4444', margin: '0 0 10px 0' }}>⚠️ Something went wrong</h2>
           <p style={{ color: '#ffaaaa', marginBottom: '10px' }}>
-            Error details (for debugging):
+            Please reload the page. If the problem continues, try again later.
           </p>
-          <pre style={{
-            backgroundColor: '#0a0a0a',
-            padding: '10px',
-            borderRadius: '4px',
-            overflow: 'auto',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-          }}>
-            <strong>Error:</strong> {this.state.error?.message}
-            {'\n\n'}
-            <strong>Stack:</strong>
-            {'\n'}
-            {this.state.error?.stack}
-            {this.state.errorInfo && (
-              <>
-                {'\n\n'}
-                <strong>Component Stack:</strong>
-                {'\n'}
-                {this.state.errorInfo.componentStack}
-              </>
-            )}
-          </pre>
           <button
             onClick={() => window.location.reload()}
             style={{
-              marginTop: '15px',
+              marginTop: '5px',
               padding: '10px 20px',
               backgroundColor: '#ff4444',
               color: 'white',

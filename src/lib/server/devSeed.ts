@@ -10,6 +10,7 @@ import {
 } from './displayNames';
 import { ensureDbSchema, getDbPool } from './db';
 import { getLeaderboardRedis } from './redis';
+import { ensureTrailLeaderboardSchema, ensureTrailPodiumSchema } from './trailLeaderboard';
 import {
   encodeLeaderboardScore,
   leaderboardMemberIndexKey,
@@ -48,6 +49,10 @@ declare global {
   var __mazleDevSeeded: boolean | undefined;
   // eslint-disable-next-line no-var
   var __mazleDevSeeding: Promise<boolean> | undefined;
+  // eslint-disable-next-line no-var
+  var __mazleDevTrailSeeded: boolean | undefined;
+  // eslint-disable-next-line no-var
+  var __mazleDevTrailSeeding: Promise<boolean> | undefined;
 }
 
 const DEFAULT_SEED_USERS = 1000;
@@ -363,6 +368,221 @@ async function seedDatabase(
   }
 }
 
+type TrailSeedEntry = {
+  userId: string;
+  activeTimeMs: number;
+  moveCount: number;
+  par: number;
+  cleanPar: boolean;
+  submittedAtMs: number;
+};
+
+function buildTrailEntries(date: string, users: SeedUser[], count: number): TrailSeedEntry[] {
+  const rand = seededRandom(hashString(`trail-lb:${date}`) || 1);
+  const subset = shuffle(users, rand).slice(0, Math.min(count, users.length));
+  if (subset.length === 0) return [];
+  const par = 10;
+  const submittedBase = Date.parse(`${date}T12:00:00.000Z`);
+
+  const entries: TrailSeedEntry[] = subset.map((user, idx) => {
+    const activeTimeMs = 35_000 + Math.floor(rand() * 180_000) + Math.floor(rand() * 1000);
+    const moveCount = 10 + Math.floor(rand() * 15); // 10..24
+    return {
+      userId: user.id,
+      activeTimeMs,
+      moveCount,
+      par,
+      cleanPar: moveCount === par,
+      submittedAtMs: submittedBase + idx * 1000,
+    };
+  });
+
+  // Deliberate tiebreak cases for the fastest/strokes ordering.
+  if (entries.length >= 2) {
+    entries[1]!.activeTimeMs = entries[0]!.activeTimeMs; // same time, different moves -> move tiebreak
+    entries[1]!.moveCount = Math.min(24, entries[0]!.moveCount + 1);
+    entries[1]!.cleanPar = entries[1]!.moveCount === par;
+    entries[1]!.submittedAtMs = submittedBase + 1000;
+  }
+  if (entries.length >= 3) {
+    entries[2]!.moveCount = entries[0]!.moveCount; // same moves, slower time -> time tiebreak on strokes board
+    entries[2]!.activeTimeMs = entries[0]!.activeTimeMs + 500;
+    entries[2]!.cleanPar = entries[2]!.moveCount === par;
+    entries[2]!.submittedAtMs = submittedBase + 2000;
+  }
+
+  return entries;
+}
+
+async function seedTrailDatabase(today: string, yesterday: string, trailUsers: number): Promise<void> {
+  await ensureDbSchema();
+  const pool = getDbPool();
+  await ensureTrailLeaderboardSchema();
+  await ensureTrailPodiumSchema();
+
+  const config = readSeedConfig();
+  const users = buildSeedUsers(config.users);
+  const count = Math.min(trailUsers, users.length);
+  const todayEntries = buildTrailEntries(today, users, count);
+  const yesterdayEntries = buildTrailEntries(yesterday, users, count);
+
+  // Ensure FK rows exist even if classic seeding was skipped.
+  const usersById = new Map(users.map((u) => [u.id, u]));
+  const referencedIds = new Set<string>([...todayEntries.map((e) => e.userId), ...yesterdayEntries.slice(0, 3).map((e) => e.userId)]);
+  const referenced = Array.from(referencedIds)
+    .map((id) => usersById.get(id))
+    .filter((u): u is SeedUser => !!u);
+  if (referenced.length > 0) {
+    const userPayload = JSON.stringify(referenced.map((u) => ({ id: u.id, display_name: u.displayName })));
+    await pool.query(
+      `insert into users (id, display_name)
+       select r.id::uuid, r.display_name
+       from jsonb_to_recordset($1::jsonb) as r(id text, display_name text)
+       on conflict do nothing`,
+      [userPayload]
+    );
+    const profilePayload = JSON.stringify(
+      referenced.map((u) => ({ user_id: u.id, character_id: u.characterId, skin_id: u.skinId }))
+    );
+    await pool.query(
+      `insert into user_profiles (user_id, character_id, skin_id)
+       select r.user_id::uuid, r.character_id, r.skin_id
+       from jsonb_to_recordset($1::jsonb) as r(user_id text, character_id text, skin_id text)
+       on conflict do nothing`,
+      [profilePayload]
+    );
+  }
+
+  const existingRes = await pool.query<{ count: string }>(
+    'select count(*)::text as count from trail_leaderboard_submissions where date=$1::date',
+    [today]
+  );
+  if (Number(existingRes.rows[0]?.count ?? '0') === 0 && todayEntries.length > 0) {
+    const payload = JSON.stringify(
+      todayEntries.map((entry) => ({
+        date: today,
+        user_id: entry.userId,
+        active_time_ms: entry.activeTimeMs,
+        move_count: entry.moveCount,
+        par: entry.par,
+        clean_par: entry.cleanPar,
+        puzzle_number: null,
+        seed: today,
+        submitted_at: new Date(entry.submittedAtMs).toISOString(),
+      }))
+    );
+    await pool.query(
+      `insert into trail_leaderboard_submissions
+         (date, user_id, active_time_ms, move_count, par, clean_par, puzzle_number, seed, submitted_at)
+       select r.date, r.user_id::uuid, r.active_time_ms, r.move_count, r.par, r.clean_par,
+              r.puzzle_number, r.seed, r.submitted_at::timestamptz
+       from jsonb_to_recordset($1::jsonb) as r(
+         date date,
+         user_id text,
+         active_time_ms integer,
+         move_count integer,
+         par integer,
+         clean_par boolean,
+         puzzle_number integer,
+         seed text,
+         submitted_at timestamptz
+       )
+       on conflict do nothing`,
+      [payload]
+    );
+  }
+
+  const existingPodiumRes = await pool.query<{ count: string }>(
+    "select count(*)::text as count from trail_leaderboard_podium where date=$1::date and board='fastest'",
+    [yesterday]
+  );
+  if (Number(existingPodiumRes.rows[0]?.count ?? '0') === 0 && yesterdayEntries.length > 0) {
+    const top = [...yesterdayEntries]
+      .sort((a, b) =>
+        a.activeTimeMs !== b.activeTimeMs
+          ? a.activeTimeMs - b.activeTimeMs
+          : a.moveCount !== b.moveCount
+            ? a.moveCount - b.moveCount
+            : a.submittedAtMs !== b.submittedAtMs
+              ? a.submittedAtMs - b.submittedAtMs
+              : a.userId.localeCompare(b.userId)
+      )
+      .slice(0, 3);
+    const payload = JSON.stringify(
+      top.map((entry, idx) => {
+        const user = usersById.get(entry.userId);
+        return {
+          date: yesterday,
+          board: 'fastest',
+          rank: idx + 1,
+          user_id: entry.userId,
+          active_time_ms: entry.activeTimeMs,
+          move_count: entry.moveCount,
+          par: entry.par,
+          clean_par: entry.cleanPar,
+          display_name_at_time: user?.displayName ?? 'Player',
+          character_id_at_time: user?.characterId ?? 'default',
+          skin_id_at_time: user?.skinId ?? 'default',
+        };
+      })
+    );
+    await pool.query(
+      `insert into trail_leaderboard_podium
+         (date, board, rank, user_id, active_time_ms, move_count, par, clean_par,
+          display_name_at_time, character_id_at_time, skin_id_at_time)
+       select r.date, r.board, r.rank, r.user_id::uuid, r.active_time_ms, r.move_count, r.par, r.clean_par,
+              r.display_name_at_time, r.character_id_at_time, r.skin_id_at_time
+       from jsonb_to_recordset($1::jsonb) as r(
+         date date,
+         board text,
+         rank integer,
+         user_id text,
+         active_time_ms integer,
+         move_count integer,
+         par integer,
+         clean_par boolean,
+         display_name_at_time text,
+         character_id_at_time text,
+         skin_id_at_time text
+       )
+       on conflict do nothing`,
+      [payload]
+    );
+  }
+}
+
+function isDevSeedEnv(): boolean {
+  const env = process.env.NEXT_PUBLIC_ENV;
+  return env === 'dev' || env === 'dev-test';
+}
+
+export async function ensureDevTrailSeeded(): Promise<boolean> {
+  if (!isDevSeedEnv()) return false;
+  if (global.__mazleDevTrailSeeded) return true;
+  if (global.__mazleDevTrailSeeding) return global.__mazleDevTrailSeeding;
+
+  const run = (async () => {
+    try {
+      const config = readSeedConfig();
+      const today = getNewYorkDateString();
+      const yesterday = addDays(today, -1);
+      const trailUsersRaw = Number(process.env.DEV_SEED_TRAIL_USERS ?? 200);
+      const trailUsers = clampInt(Number.isFinite(trailUsersRaw) ? trailUsersRaw : 200, 3, config.users);
+      await seedTrailDatabase(today, yesterday, trailUsers);
+      global.__mazleDevTrailSeeded = true;
+      return true;
+    } catch (err) {
+      console.warn('[DevSeed] Failed to seed trail dev data', err);
+      return false;
+    }
+  })();
+
+  global.__mazleDevTrailSeeding = run;
+  const result = await run;
+  global.__mazleDevTrailSeeding = undefined;
+  return result;
+}
+
 async function seedLeaderboardRedis(date: string, entries: LeaderboardEntry[]): Promise<void> {
   const redis = getLeaderboardRedis();
   if (!redis || entries.length === 0) return;
@@ -385,10 +605,16 @@ async function seedLeaderboardRedis(date: string, entries: LeaderboardEntry[]): 
 }
 
 export async function ensureDevSystemSeeded(): Promise<boolean> {
-  const env = process.env.NEXT_PUBLIC_ENV;
-  if (!env || env === 'prod') return false;
-  if (global.__mazleDevSeeded) return true;
-  if (global.__mazleDevSeeding) return global.__mazleDevSeeding;
+  if (!isDevSeedEnv()) return false;
+  if (global.__mazleDevSeeded) {
+    await ensureDevTrailSeeded().catch(() => false);
+    return true;
+  }
+  if (global.__mazleDevSeeding) {
+    const result = await global.__mazleDevSeeding;
+    if (result) await ensureDevTrailSeeded().catch(() => false);
+    return result;
+  }
 
   const run = (async () => {
     const config = readSeedConfig();
@@ -406,6 +632,7 @@ export async function ensureDevSystemSeeded(): Promise<boolean> {
         const ok = await redis.set(lockKey, '1', { nx: true, ex: 60 * 60 * 12 });
         if (!ok) {
           global.__mazleDevSeeded = true;
+          await ensureDevTrailSeeded().catch(() => false);
           return true;
         }
         locked = true;
@@ -413,6 +640,7 @@ export async function ensureDevSystemSeeded(): Promise<boolean> {
 
       await seedDatabase(users, dates, { playRate: config.playRate, completeRate: config.completeRate }, leaderboardEntries);
       await seedLeaderboardRedis(today, leaderboardEntries);
+      await ensureDevTrailSeeded().catch(() => false);
       global.__mazleDevSeeded = true;
       return true;
     } catch (err) {

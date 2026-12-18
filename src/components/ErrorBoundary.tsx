@@ -37,7 +37,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           border: '2px solid #ff4444',
           borderRadius: '8px',
           color: '#ff6666',
-          fontFamily: 'monospace',
+          fontFamily: 'var(--font-main)',
           fontSize: '12px',
           maxHeight: '80vh',
           overflow: 'auto',

@@ -54,6 +54,12 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSupportsIndirectInputEvents: true
         UILaunchScreen: {}
+        UIAppFonts:
+          - MazleDaily-Regular.ttf
+          - MazleDaily-SemiBold.ttf
+          - MazleDaily-Bold.ttf
+          - MazleDaily-ExtraBold.ttf
+          - MazleDaily-Black.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:

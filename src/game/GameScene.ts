@@ -26,6 +26,10 @@ import {
 import { PENALTY_MS, DEFAULT_LIVES } from '@/constants';
 import { getSkinById, isSkinDisabled } from '@/lib/skins';
 
+const GAME_FONT = '"Mazle Daily", system-ui, sans-serif';
+const numberFont = (size: number) => `700 ${size}px ${GAME_FONT}`;
+type NumberVariant = 'white' | 'red';
+
 function cssHexToPhaserColor(value: string): number | null {
   const m = /^#?([0-9a-f]{6})$/i.exec(value.trim());
   if (!m) return null;
@@ -111,107 +115,64 @@ export class GameScene extends Phaser.Scene {
   private cosmetics: { characterId: string; skinId: string } = { characterId: 'default', skinId: 'default' };
   private unsubscribeCosmeticsUpdate: (() => void) | null = null;
 
-  /**
-   * Generate pre-rendered number textures to avoid Canvas text rasterization artifacts.
-   * Some digits (especially 2 and 4) render with black artifacts on certain browsers/Canvas.
-   * Uses 2x supersampling with explicit canvas clearing for clean rendering.
-   * Font metrics-based placement keeps digits aligned across devices.
-   */
-  private generateNumberTextures() {
-    const scale = 2; // Supersampling factor for quality
-
-    const drawNumber = (
-      canvas: HTMLCanvasElement,
-      text: string,
-      font: string,
-      fontSize: number,
-      fillStyle: string,
-      align: 'top-left' | 'center',
-      margin: number,
-      nudgeX = 0
-    ) => {
-      const ctx = canvas.getContext('2d', { alpha: true });
-      if (!ctx) return;
-
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      ctx.font = font;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-
-      const metrics = ctx.measureText(text);
-      const ascent = metrics.actualBoundingBoxAscent ?? fontSize * 0.8;
-      const descent = metrics.actualBoundingBoxDescent ?? fontSize * 0.2;
-      const left = metrics.actualBoundingBoxLeft ?? 0;
-      const right = metrics.actualBoundingBoxRight ?? metrics.width;
-      const textWidth = left + right;
-
-      const baseSize = canvas.width / scale;
-      let x = 0;
-      let y = 0;
-
-      if (align === 'top-left') {
-        x = margin - left;
-        y = margin + ascent + 1;
-      } else {
-        x = (baseSize - textWidth) / 2 - left;
-        y = baseSize / 2 + (ascent - descent) / 2;
-      }
-      x += nudgeX;
-
-      ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      ctx.font = font;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = fillStyle;
-      ctx.fillText(text, x, y);
-    };
-
-    // White numbers for solution path (font size 22)
-    for (let i = 1; i <= 20; i++) {
-      const key = `num_white_${i}`;
-      if (this.textures.exists(key)) {
-        this.textures.remove(key);
-      }
-
-      const canvas = document.createElement('canvas');
-      const baseSize = 32;
-      canvas.width = baseSize * scale;
-      canvas.height = baseSize * scale;
-      drawNumber(canvas, i.toString(), 'bold 22px Nunito, sans-serif', 22, '#ffffff', 'top-left', 2);
-      this.textures.addCanvas(key, canvas);
+  // Load just the variable face without holding up the board or controls.
+  private async prepareNumberTextures() {
+    try {
+      await document.fonts?.load(numberFont(22), '0123456789');
+    } catch {
+      // The same canvas font stack can still render the system fallback.
     }
+    if (!this.sys.isActive()) return;
 
-    // Red numbers for attempt badges (font size 18, centered)
-    for (let i = 1; i <= 10; i++) {
-      const key = `num_red_${i}`;
-      if (this.textures.exists(key)) {
-        this.textures.remove(key);
-      }
-
-      const canvas = document.createElement('canvas');
-      const baseSize = 24;
-      canvas.width = baseSize * scale;
-      canvas.height = baseSize * scale;
-      const nudgeX = i === 1 ? -1 : 0;
-      drawNumber(canvas, i.toString(), 'bold 18px Nunito, sans-serif', 18, '#cc0000', 'center', 0, nudgeX);
-      this.textures.addCanvas(key, canvas);
-    }
+    for (let i = 1; i <= 20; i++) this.drawNumberTexture(i, 'white');
+    for (let i = 1; i <= 10; i++) this.drawNumberTexture(i, 'red');
   }
 
-  /**
-   * Create a number sprite using pre-rendered texture.
-   */
+  private drawNumberTexture(num: number, variant: NumberVariant) {
+    const key = `num_${variant}_${num}`;
+    const isBadge = variant === 'red';
+    const size = isBadge ? 24 : 32;
+    const fontSize = isBadge ? 18 : 22;
+    const scale = 2; // Supersample to avoid canvas text artifacts.
+
+    // Refresh in place so any sprites drawn before the font arrived update too.
+    const texture = this.textures.exists(key)
+      ? this.textures.get(key) as Phaser.Textures.CanvasTexture
+      : this.textures.createCanvas(key, size * scale, size * scale);
+    if (!texture) return;
+
+    const ctx = texture.getContext();
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    ctx.font = numberFont(fontSize);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = isBadge ? '#cc0000' : '#ffffff';
+
+    const text = String(num);
+    const metrics = ctx.measureText(text);
+    const ascent = metrics.actualBoundingBoxAscent ?? fontSize * 0.8;
+    const descent = metrics.actualBoundingBoxDescent ?? fontSize * 0.2;
+    const left = metrics.actualBoundingBoxLeft ?? 0;
+    const right = metrics.actualBoundingBoxRight ?? metrics.width;
+
+    // Center attempt badges on the ink bounds. Path numbers sit at top left.
+    const x = isBadge ? (size + left - right) / 2 : 2 + left;
+    const y = isBadge ? (size + ascent - descent) / 2 : 3 + ascent;
+    ctx.fillText(text, x, y);
+    texture.refresh();
+  }
+
   private createNumberSprite(
     x: number,
     y: number,
     num: number,
-    variant: 'white' | 'red',
+    variant: NumberVariant,
     originX: number,
     originY: number
   ): Phaser.GameObjects.Image {
     const key = `num_${variant}_${num}`;
+    if (!this.textures.exists(key)) this.drawNumberTexture(num, variant);
     // Scale down from 2x supersampling
     return this.add.image(x, y, key).setOrigin(originX, originY).setScale(0.5);
   }
@@ -265,19 +226,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
-    // Generate pre-rendered number textures (avoids Canvas text artifacts)
-    this.generateNumberTextures();
-    const fonts = document.fonts;
-    if (fonts && (!fonts.check('bold 22px Nunito') || !fonts.check('bold 18px Nunito'))) {
-      let cancelled = false;
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-        cancelled = true;
-      });
-      fonts.ready.then(() => {
-        if (cancelled) return;
-        this.generateNumberTextures();
-      });
-    }
+    void this.prepareNumberTextures();
 
     // Calculate offset to center the puzzle
     const gameWidth = this.scale.width;
@@ -839,9 +788,8 @@ export class GameScene extends Phaser.Scene {
     const py = this.offsetY + pos.y * TILE_SIZE + TILE_SIZE / 2 - this.tileFaceLift;
 
     const s = TILE_SIZE / 32;
-    // Use bold Nunito to match UI
     const text = this.add.text(px, py, '+30s', {
-      fontFamily: 'Nunito, sans-serif',
+      fontFamily: GAME_FONT,
       fontSize: `${Math.round(24 * s)}px`,
       fontStyle: '900',
       color: '#ff4d4d',

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Analytics } from '@vercel/analytics/next';
-import { Nunito, Press_Start_2P, Roboto } from 'next/font/google';
+import { Roboto } from 'next/font/google';
 import Script from 'next/script';
 import ThemeApplier from '@/components/ThemeApplier';
 import './globals.css';
@@ -13,24 +13,11 @@ const ADSENSE_TOP_SLOT = ADS_ENABLED ? (process.env.NEXT_PUBLIC_ADSENSE_SLOT_MOB
 const ADSENSE_BOTTOM_SLOT = ADS_ENABLED ? (process.env.NEXT_PUBLIC_ADSENSE_SLOT_BOTTOM ?? '') : '';
 const AD_BANNER_HEIGHT = 50;
 
-const pixelFont = Press_Start_2P({
-  weight: '400',
-  subsets: ['latin'],
-  variable: '--font-pixel',
-  display: 'swap',
-});
-
-const nunito = Nunito({
-  weight: ['400', '600', '700', '800'],
-  subsets: ['latin'],
-  variable: '--font-nunito',
-  display: 'swap',
-});
-
 const roboto = Roboto({
   weight: ['400', '500'],
   subsets: ['latin'],
   variable: '--font-roboto',
+  preload: false, // Only used on Google sign-in buttons.
   display: 'swap',
 });
 
@@ -143,10 +130,11 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${pixelFont.variable} ${nunito.variable} ${roboto.variable}`}
+      className={roboto.variable}
       suppressHydrationWarning
     >
       <head>
+        <link rel="preload" as="font" href="/fonts/mazle/MazleDaily.woff2" type="font/woff2" crossOrigin="anonymous" />
         {CMP_SCRIPT_SRC ? (
           <Script
             id="cmp-script"

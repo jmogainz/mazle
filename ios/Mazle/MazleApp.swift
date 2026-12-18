@@ -1,5 +1,4 @@
 import SwiftUI
-import CoreText
 
 // Debug previews and the first TestFlight build never inherit a real account or
 // production endpoint. Release builds use the live Mazle configuration only when
@@ -59,38 +58,16 @@ enum MazleRuntimeError: LocalizedError, Sendable {
     }
 }
 
-private enum MazleFontRegistrar {
-    static func registerBundledFonts() {
-        let fontNames = [
-            "Nunito-Regular",
-            "Nunito-SemiBold",
-            "Nunito-Bold",
-            "Nunito-ExtraBold",
-            "Nunito-Black",
-        ]
-
-        for fontName in fontNames {
-            guard let url = Bundle.main.url(forResource: fontName, withExtension: "ttf") else {
-                continue
-            }
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-        }
-    }
-}
-
 @main
 struct MazleApp: App {
     @StateObject private var game = GameViewModel()
     @StateObject private var storeKit = StoreKitManager()
     @StateObject private var adventure = AdventureProgressStore.shared
 
-    init() {
-        MazleFontRegistrar.registerBundledFonts()
-    }
-
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .font(MazleFont.regular(17))
                 .environmentObject(game)
                 .environmentObject(storeKit)
                 .environmentObject(adventure)

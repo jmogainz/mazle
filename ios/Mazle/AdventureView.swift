@@ -1,14 +1,6 @@
 import StoreKit
 import SwiftUI
 
-private enum AdventureFont {
-    static func regular(_ size: CGFloat) -> Font { .custom("Nunito-Regular", size: size) }
-    static func semibold(_ size: CGFloat) -> Font { .custom("Nunito-SemiBold", size: size) }
-    static func bold(_ size: CGFloat) -> Font { .custom("Nunito-Bold", size: size) }
-    static func extraBold(_ size: CGFloat) -> Font { .custom("Nunito-ExtraBold", size: size) }
-    static func black(_ size: CGFloat) -> Font { .custom("Nunito-Black", size: size) }
-}
-
 private enum AdventurePalette {
     static let ink = Color(red: 0.08, green: 0.14, blue: 0.24)
     static let blue = Color(red: 0.18, green: 0.48, blue: 0.88)
@@ -206,7 +198,7 @@ private struct AdventureMapScreen: View {
                             }
 
                             Text("MORE ADVENTURES AHEAD")
-                                .font(AdventureFont.extraBold(12))
+                                .font(MazleFont.extraBold(12))
                                 .tracking(1.8)
                                 .foregroundStyle(AdventurePalette.ink.opacity(0.48))
                                 .padding(.vertical, 28)
@@ -268,7 +260,7 @@ private struct AdventureMapHeader: View {
                         Image(systemName: "calendar")
                         Text("DAILY")
                     }
-                    .font(AdventureFont.extraBold(12))
+                    .font(MazleFont.extraBold(12))
                     .foregroundStyle(AdventurePalette.ink)
                     .padding(.horizontal, 12)
                     .frame(height: 42)
@@ -280,13 +272,15 @@ private struct AdventureMapHeader: View {
 
             VStack(spacing: 0) {
                 Text("MAZLE")
-                    .font(AdventureFont.black(20))
+                    .font(MazleFont.black(20))
                     .tracking(2.2)
                 Text("ADVENTURE")
-                    .font(AdventureFont.extraBold(10))
+                    .font(MazleFont.extraBold(10))
                     .tracking(2.4)
                     .foregroundStyle(AdventurePalette.deepBlue)
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .foregroundStyle(AdventurePalette.ink)
             .frame(maxWidth: .infinity)
 
@@ -320,16 +314,16 @@ private struct AdventureFeedbackSettings: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("ADVENTURE SETTINGS")
-                    .font(AdventureFont.black(22))
+                    .font(MazleFont.black(22))
                     .foregroundStyle(AdventurePalette.ink)
                 Text("Make each move feel right for you.")
-                    .font(AdventureFont.regular(13))
+                    .font(MazleFont.regular(13))
                     .foregroundStyle(AdventurePalette.ink.opacity(0.58))
             }
 
             Toggle(isOn: $feedback.soundEnabled) {
                 Label("Sound effects", systemImage: "speaker.wave.2.fill")
-                    .font(AdventureFont.bold(15))
+                    .font(MazleFont.bold(15))
                     .foregroundStyle(AdventurePalette.ink)
             }
             .tint(AdventurePalette.blue)
@@ -337,19 +331,19 @@ private struct AdventureFeedbackSettings: View {
 
             Toggle(isOn: $feedback.hapticsEnabled) {
                 Label("Haptics", systemImage: "hand.tap.fill")
-                    .font(AdventureFont.bold(15))
+                    .font(MazleFont.bold(15))
                     .foregroundStyle(AdventurePalette.ink)
             }
             .tint(AdventurePalette.blue)
             .accessibilityIdentifier("adventure-settings-haptics")
 
             Text("Audio follows your iPhone’s silent switch and pauses during interruptions.")
-                .font(AdventureFont.regular(11.5))
+                .font(MazleFont.regular(11.5))
                 .foregroundStyle(AdventurePalette.ink.opacity(0.5))
                 .fixedSize(horizontal: false, vertical: true)
 
             Button("Done") { dismiss() }
-                .font(AdventureFont.black(14))
+                .font(MazleFont.black(14))
                 .frame(maxWidth: .infinity)
                 .frame(height: 46)
                 .foregroundStyle(.white)
@@ -384,14 +378,14 @@ private struct AdventureEnergyPill: View {
                         Image(systemName: "heart.fill")
                             .foregroundStyle(AdventurePalette.coral)
                         Text("\(progressStore.energy.hearts)/\(progressStore.energy.maximumHearts)")
-                            .font(AdventureFont.extraBold(13))
+                            .font(MazleFont.extraBold(13))
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(AdventurePalette.blue)
                     }
                     if let countdown = progressStore.countdownString(at: context.date) {
                         Text(countdown)
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .font(MazleFont.bold(9))
                             .foregroundStyle(AdventurePalette.ink.opacity(0.55))
                     }
                 }
@@ -422,16 +416,16 @@ private struct AdventureWelcomeCard: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("YOUR JOURNEY")
-                    .font(AdventureFont.extraBold(10))
+                    .font(MazleFont.extraBold(10))
                     .tracking(1.5)
                     .foregroundStyle(AdventurePalette.blue)
                 HStack(alignment: .firstTextBaseline) {
                     Text("Level \(min(50, progressStore.progress.highestUnlockedLevel))")
-                        .font(AdventureFont.black(22))
+                        .font(MazleFont.black(22))
                         .foregroundStyle(AdventurePalette.ink)
                     Spacer()
                     Label("\(progressStore.totalStars)/150", systemImage: "star.fill")
-                        .font(AdventureFont.extraBold(12))
+                        .font(MazleFont.extraBold(12))
                         .foregroundStyle(AdventurePalette.deepBlue)
                 }
             }
@@ -503,14 +497,14 @@ private struct AdventureHeroIllustration: View {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("THE FROSTPEAK TRAIL")
-                            .font(AdventureFont.extraBold(9))
+                            .font(MazleFont.extraBold(9))
                             .tracking(1.2)
                             .foregroundStyle(AdventurePalette.deepBlue)
                             .padding(.horizontal, 9)
                             .frame(height: 24)
                             .background(.white.opacity(0.88), in: Capsule())
                         Text("Every path has\na perfect route.")
-                            .font(AdventureFont.black(22))
+                            .font(MazleFont.black(22))
                             .foregroundStyle(AdventurePalette.ink)
                             .shadow(color: .white.opacity(0.7), radius: 3)
                     }
@@ -560,22 +554,22 @@ private struct AdventureChapterTrack: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text(String(format: "%02d", chapter.index))
-                    .font(AdventureFont.black(25))
+                    .font(MazleFont.black(25))
                     .foregroundStyle(AdventurePalette.deepBlue)
                     .frame(width: 48, height: 48)
                     .background(.white.opacity(0.74), in: RoundedRectangle(cornerRadius: 15))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(chapter.title.uppercased())
-                        .font(AdventureFont.black(17))
+                        .font(MazleFont.black(17))
                         .tracking(0.6)
                     Text(chapter.subtitle)
-                        .font(AdventureFont.semibold(11.5))
+                        .font(MazleFont.semibold(11.5))
                         .foregroundStyle(AdventurePalette.ink.opacity(0.62))
                         .lineLimit(2)
                 }
                 Spacer()
                 Text("\(chapterStars)/30")
-                    .font(AdventureFont.extraBold(12))
+                    .font(MazleFont.extraBold(12))
                     .padding(.horizontal, 10)
                     .frame(height: 30)
                     .background(.white.opacity(0.66), in: Capsule())
@@ -676,7 +670,7 @@ private struct AdventureLevelNode: View {
 
                     if unlocked {
                         Text("\(level.id)")
-                            .font(AdventureFont.black(level.levelInChapter == 10 ? 19 : 17))
+                            .font(MazleFont.black(level.levelInChapter == 10 ? 19 : 17))
                             .foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
                     } else {
@@ -687,7 +681,7 @@ private struct AdventureLevelNode: View {
 
                     if current && unlocked {
                         Text("PLAY")
-                            .font(AdventureFont.black(9))
+                            .font(MazleFont.black(9))
                             .tracking(0.8)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
@@ -756,11 +750,11 @@ private struct AdventureLevelPreview: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("LEVEL \(level.id)")
-                        .font(AdventureFont.extraBold(11))
+                        .font(MazleFont.extraBold(11))
                         .tracking(1.5)
                         .foregroundStyle(AdventurePalette.blue)
                     Text(level.title)
-                        .font(AdventureFont.black(28))
+                        .font(MazleFont.black(28))
                         .foregroundStyle(AdventurePalette.ink)
                 }
                 Spacer()
@@ -776,7 +770,7 @@ private struct AdventureLevelPreview: View {
             HStack(spacing: 8) {
                 ForEach(level.mechanics, id: \.self) { mechanic in
                     Label(mechanic.label, systemImage: mechanic.systemImage)
-                        .font(AdventureFont.bold(10.5))
+                        .font(MazleFont.bold(10.5))
                         .foregroundStyle(AdventurePalette.ink.opacity(0.72))
                         .padding(.horizontal, 9)
                         .frame(height: 28)
@@ -790,7 +784,7 @@ private struct AdventureLevelPreview: View {
                     Image(systemName: "play.fill")
                     Text(progressStore.activeAttempt?.levelId == level.id ? "RESUME LEVEL" : "PLAY LEVEL")
                 }
-                .font(AdventureFont.black(15))
+                .font(MazleFont.black(15))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 54)
@@ -805,12 +799,12 @@ private struct AdventureLevelPreview: View {
 
             if !level.isProtectedFromEnergyLoss {
                 Text("A heart is only used if you fail or leave after making a move.")
-                    .font(AdventureFont.regular(11.5))
+                    .font(MazleFont.regular(11.5))
                     .foregroundStyle(AdventurePalette.ink.opacity(0.58))
                     .multilineTextAlignment(.center)
             } else {
                 Text("Training level • no hearts required")
-                    .font(AdventureFont.bold(11.5))
+                    .font(MazleFont.bold(11.5))
                     .foregroundStyle(AdventurePalette.mint)
             }
         }
@@ -834,10 +828,10 @@ private struct AdventurePreviewMetric: View {
         VStack(spacing: 3) {
             HStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 10, weight: .bold))
-                Text(value).font(AdventureFont.black(19)).monospacedDigit()
+                Text(value).font(MazleFont.black(19)).monospacedDigit()
             }
             Text(label)
-                .font(AdventureFont.extraBold(8.5))
+                .font(MazleFont.extraBold(8.5))
                 .tracking(0.6)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -855,7 +849,7 @@ private struct AdventureDifficultyBadge: View {
 
     var body: some View {
         Text(difficulty.label.uppercased())
-            .font(AdventureFont.extraBold(9.5))
+            .font(MazleFont.extraBold(9.5))
             .tracking(0.7)
             .foregroundStyle(.white)
             .padding(.horizontal, 10)
@@ -896,11 +890,11 @@ private struct AdventureEnergyShop: View {
 
                 VStack(spacing: 4) {
                     Text("ADVENTURE ENERGY")
-                        .font(AdventureFont.black(23))
+                        .font(MazleFont.black(23))
                         .foregroundStyle(AdventurePalette.ink)
                     TimelineView(.periodic(from: Date(), by: 1)) { context in
                         Text(energyDescription(at: context.date))
-                            .font(AdventureFont.regular(13))
+                            .font(MazleFont.regular(13))
                             .foregroundStyle(AdventurePalette.ink.opacity(0.62))
                             .multilineTextAlignment(.center)
                             .onChange(of: context.date) { _, date in
@@ -931,7 +925,7 @@ private struct AdventureEnergyShop: View {
                             Spacer()
                             Text("×\(progressStore.energy.refillTickets)")
                         }
-                        .font(AdventureFont.extraBold(13))
+                        .font(MazleFont.extraBold(13))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .frame(height: 50)
@@ -949,20 +943,20 @@ private struct AdventureEnergyShop: View {
                             catch { actionError = error.localizedDescription }
                         }
                     }
-                    .font(AdventureFont.extraBold(13))
+                    .font(MazleFont.extraBold(13))
                     .buttonStyle(.borderedProminent)
                     .tint(AdventurePalette.gold)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("REFILL TICKETS")
-                        .font(AdventureFont.extraBold(11))
+                        .font(MazleFont.extraBold(11))
                         .tracking(1.3)
                         .foregroundStyle(AdventurePalette.ink.opacity(0.58))
 
                     if MazleRuntimeConfiguration.isOfflineBuild {
                         Label("Refills are disabled in this offline TestFlight build.", systemImage: "wifi.slash")
-                            .font(AdventureFont.semibold(12))
+                            .font(MazleFont.semibold(12))
                             .foregroundStyle(AdventurePalette.ink.opacity(0.6))
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -970,7 +964,7 @@ private struct AdventureEnergyShop: View {
                     } else {
                         if !sessionStore.isSignedIn {
                             Label("Sign in from Account before buying refills so purchases stay with you.", systemImage: "person.crop.circle.badge.exclamationmark")
-                                .font(AdventureFont.semibold(12))
+                                .font(MazleFont.semibold(12))
                                 .foregroundStyle(AdventurePalette.orange)
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -979,11 +973,11 @@ private struct AdventureEnergyShop: View {
 
                         if storeKit.isLoading {
                             ProgressView("Loading App Store…")
-                                .font(AdventureFont.semibold(12))
+                                .font(MazleFont.semibold(12))
                                 .frame(maxWidth: .infinity, minHeight: 74)
                         } else if refillProducts.isEmpty {
                             Text(storeKit.errorMessage ?? "Refill products are unavailable in this build.")
-                                .font(AdventureFont.regular(12))
+                                .font(MazleFont.regular(12))
                                 .foregroundStyle(AdventurePalette.ink.opacity(0.6))
                                 .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                         } else {
@@ -999,15 +993,15 @@ private struct AdventureEnergyShop: View {
                                             .background(AdventurePalette.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(product.displayName)
-                                                .font(AdventureFont.extraBold(13))
+                                                .font(MazleFont.extraBold(13))
                                             Text(product.description)
-                                                .font(AdventureFont.regular(10.5))
+                                                .font(MazleFont.regular(10.5))
                                                 .foregroundStyle(AdventurePalette.ink.opacity(0.55))
                                                 .lineLimit(1)
                                         }
                                         Spacer()
                                         Text(product.displayPrice)
-                                            .font(AdventureFont.black(14))
+                                            .font(MazleFont.black(14))
                                     }
                                     .foregroundStyle(AdventurePalette.ink)
                                     .padding(12)
@@ -1024,13 +1018,13 @@ private struct AdventureEnergyShop: View {
 
                 if let message = actionError ?? storeKit.errorMessage {
                     Text(message)
-                        .font(AdventureFont.regular(11.5))
+                        .font(MazleFont.regular(11.5))
                         .foregroundStyle(AdventurePalette.coral)
                         .multilineTextAlignment(.center)
                 }
 
                 Text("One ticket restores all hearts. Tickets never expire. Hearts are only lost after a failed level or leaving after your first move.")
-                    .font(AdventureFont.regular(11))
+                    .font(MazleFont.regular(11))
                     .foregroundStyle(AdventurePalette.ink.opacity(0.50))
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 16)
@@ -1180,10 +1174,10 @@ private struct AdventurePlayHeader: View {
 
             VStack(spacing: 0) {
                 Text("LEVEL \(level.id)")
-                    .font(AdventureFont.black(17))
+                    .font(MazleFont.black(17))
                     .tracking(1.1)
                 Text(level.title.uppercased())
-                    .font(AdventureFont.extraBold(9.5))
+                    .font(MazleFont.extraBold(9.5))
                     .tracking(1)
                     .foregroundStyle(AdventurePalette.deepBlue)
                     .lineLimit(1)
@@ -1208,13 +1202,13 @@ private struct AdventureMoveScoreboard: View {
         HStack(spacing: 14) {
             VStack(spacing: 0) {
                 Text("\(game.movesRemaining)")
-                    .font(AdventureFont.black(29))
+                    .font(MazleFont.black(29))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: game.movesRemaining)
                     .accessibilityIdentifier("adventure-moves-remaining")
                 Text("MOVES LEFT")
-                    .font(AdventureFont.extraBold(9))
+                    .font(MazleFont.extraBold(9))
                     .tracking(1)
             }
             .foregroundStyle(game.movesRemaining <= 3 ? AdventurePalette.coral : AdventurePalette.ink)
@@ -1233,7 +1227,7 @@ private struct AdventureMoveScoreboard: View {
                     }
                 }
                 Text(starHint)
-                    .font(AdventureFont.semibold(10.5))
+                    .font(MazleFont.semibold(10.5))
                     .foregroundStyle(AdventurePalette.ink.opacity(0.56))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1485,7 +1479,7 @@ private struct AdventureWinOverlay: View {
 
             VStack(spacing: 16) {
                 Text(level.id == 50 ? "ADVENTURE COMPLETE" : "LEVEL COMPLETE")
-                    .font(AdventureFont.black(24))
+                    .font(MazleFont.black(24))
                     .tracking(1.2)
                     .foregroundStyle(AdventurePalette.ink)
 
@@ -1502,25 +1496,25 @@ private struct AdventureWinOverlay: View {
                 .frame(height: 78)
 
                 Text(result.stars == 3 ? "Perfect path!" : result.stars == 2 ? "Beautiful solve!" : "Trail cleared!")
-                    .font(AdventureFont.extraBold(17))
+                    .font(MazleFont.extraBold(17))
                     .foregroundStyle(AdventurePalette.deepBlue)
 
                 HStack(spacing: 22) {
                     VStack(spacing: 1) {
-                        Text("\(result.bestMoves)").font(AdventureFont.black(21))
-                        Text("MOVES").font(AdventureFont.extraBold(9)).tracking(0.8)
+                        Text("\(result.bestMoves)").font(MazleFont.black(21))
+                        Text("MOVES").font(MazleFont.extraBold(9)).tracking(0.8)
                     }
                     Rectangle().fill(AdventurePalette.ink.opacity(0.12)).frame(width: 1, height: 34)
                     VStack(spacing: 1) {
-                        Text(formatDuration(result.bestTimeMs)).font(AdventureFont.black(21))
-                        Text("TIME").font(AdventureFont.extraBold(9)).tracking(0.8)
+                        Text(formatDuration(result.bestTimeMs)).font(MazleFont.black(21))
+                        Text("TIME").font(MazleFont.extraBold(9)).tracking(0.8)
                     }
                 }
                 .foregroundStyle(AdventurePalette.ink)
 
                 Button(action: onNext) {
                     Text(level.id < 50 ? "NEXT LEVEL" : "BACK TO MAP")
-                        .font(AdventureFont.black(15))
+                        .font(MazleFont.black(15))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
@@ -1534,7 +1528,7 @@ private struct AdventureWinOverlay: View {
                         .accessibilityIdentifier("adventure-replay")
                     Button("MAP", action: onMap)
                 }
-                .font(AdventureFont.extraBold(12))
+                .font(MazleFont.extraBold(12))
                 .foregroundStyle(AdventurePalette.ink.opacity(0.68))
                 .buttonStyle(.borderless)
             }
@@ -1589,15 +1583,15 @@ private struct AdventureFailureOverlay: View {
                     .font(.system(size: 48, weight: .bold))
                     .foregroundStyle(AdventurePalette.coral)
                 Text("SO CLOSE")
-                    .font(AdventureFont.black(25))
+                    .font(MazleFont.black(25))
                     .foregroundStyle(AdventurePalette.ink)
                 if level.isProtectedFromEnergyLoss {
                     Text("No heart was used.")
-                        .font(AdventureFont.bold(13))
+                        .font(MazleFont.bold(13))
                         .foregroundStyle(AdventurePalette.mint)
                 } else {
                     Text("The trail ended before the star. Try a new route and watch your move limit.")
-                        .font(AdventureFont.regular(13))
+                        .font(MazleFont.regular(13))
                         .foregroundStyle(AdventurePalette.ink.opacity(0.62))
                         .multilineTextAlignment(.center)
                 }
@@ -1612,7 +1606,7 @@ private struct AdventureFailureOverlay: View {
 
                 Button(action: canRetry ? onRetry : onEnergy) {
                     Text(canRetry ? "TRY AGAIN" : "GET HEARTS")
-                        .font(AdventureFont.black(15))
+                        .font(MazleFont.black(15))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
@@ -1622,7 +1616,7 @@ private struct AdventureFailureOverlay: View {
                 .accessibilityIdentifier("adventure-retry")
 
                 Button("BACK TO MAP", action: onMap)
-                    .font(AdventureFont.extraBold(12))
+                    .font(MazleFont.extraBold(12))
                     .foregroundStyle(AdventurePalette.ink.opacity(0.62))
             }
             .padding(24)
@@ -1651,17 +1645,17 @@ private struct AdventureBlockedOverlay: View {
                 Image(systemName: "heart.slash.fill")
                     .font(.system(size: 42, weight: .bold))
                     .foregroundStyle(AdventurePalette.coral)
-                Text("PAUSE AND RECHARGE").font(AdventureFont.black(21))
+                Text("PAUSE AND RECHARGE").font(MazleFont.black(21))
                 Text(message)
-                    .font(AdventureFont.regular(13))
+                    .font(MazleFont.regular(13))
                     .foregroundStyle(AdventurePalette.ink.opacity(0.60))
                     .multilineTextAlignment(.center)
                 Button("VIEW HEARTS", action: onEnergy)
-                    .font(AdventureFont.black(14))
+                    .font(MazleFont.black(14))
                     .buttonStyle(.borderedProminent)
                     .tint(AdventurePalette.coral)
                 Button("BACK TO MAP", action: onMap)
-                    .font(AdventureFont.extraBold(12))
+                    .font(MazleFont.extraBold(12))
             }
             .foregroundStyle(AdventurePalette.ink)
             .padding(24)

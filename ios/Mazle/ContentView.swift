@@ -277,14 +277,6 @@ private struct WebCloseGlyph: View {
     }
 }
 
-private enum WebFont {
-    static func regular(_ size: CGFloat) -> Font { .custom("Nunito-Regular", size: size) }
-    static func semibold(_ size: CGFloat) -> Font { .custom("Nunito-SemiBold", size: size) }
-    static func bold(_ size: CGFloat) -> Font { .custom("Nunito-Bold", size: size) }
-    static func extraBold(_ size: CGFloat) -> Font { .custom("Nunito-ExtraBold", size: size) }
-    static func black(_ size: CGFloat) -> Font { .custom("Nunito-Black", size: size) }
-}
-
 private struct WebGameView: View {
     @ObservedObject var game: GameViewModel
     let puzzle: Puzzle
@@ -401,59 +393,62 @@ private struct WebHeader: View {
     let isMenuOpen: Bool
 
     var body: some View {
-        ZStack {
-            HStack {
-                Button(action: onHelp) {
-                    WebHelpGlyph()
-                        .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Help")
-
-                WebThemeToggle(themePreference: $themePreference)
-
-                Spacer()
-
-                Button(action: onAdventure) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "map.fill")
-                            .font(.system(size: 15, weight: .bold))
-                        Text("PLAY")
-                            .font(WebFont.extraBold(10.5))
-                            .tracking(0.6)
-                    }
-                    .foregroundStyle(MazleWebPalette.color(MazleWebPalette.success))
-                    .padding(.horizontal, 8)
-                    .frame(height: 30)
-                    .background(MazleWebPalette.color(MazleWebPalette.success).opacity(0.10), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Play Mazle Adventure")
-
-                Button(action: onMenu) {
-                    WebMenuGlyph(isOpen: isMenuOpen)
-                        .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Menu")
+        // Equal space for the controls keeps the wordmark centered as text scales.
+        let playWidth: CGFloat = 64
+        HStack(spacing: 4) {
+            Button(action: onHelp) {
+                WebHelpGlyph()
+                    .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
+                    .frame(width: 44, height: 44)
             }
-            .padding(.horizontal, 16)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Help")
+
+            WebThemeToggle(themePreference: $themePreference)
+                .frame(width: playWidth, alignment: .leading)
 
             VStack(spacing: 2) {
                 Text("MAZLE")
-                    .font(WebFont.extraBold(32.8))
+                    .font(MazleFont.extraBold(32.8))
                     .tracking(3.936)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
-                    .lineLimit(1)
 
                 Text(puzzleNumber > 0 ? "#\(puzzleNumber)" : "#000")
-                    .font(WebFont.bold(14.4))
+                    .font(MazleFont.bold(14.4))
                     .tracking(2.16)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary).opacity(0.65))
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(maxWidth: .infinity)
+
+            Button(action: onAdventure) {
+                HStack(spacing: 4) {
+                    Image(systemName: "map.fill")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("PLAY")
+                        .font(MazleFont.extraBold(10.5))
+                        .tracking(0.6)
+                }
+                .foregroundStyle(MazleWebPalette.color(MazleWebPalette.success))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, 5)
+                .frame(width: playWidth, height: 30)
+                .background(MazleWebPalette.color(MazleWebPalette.success).opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play Mazle Adventure")
+
+            Button(action: onMenu) {
+                WebMenuGlyph(isOpen: isMenuOpen)
+                    .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Menu")
         }
+        .padding(.horizontal, 10)
         .frame(height: MazleWebLayout.headerHeight)
         .background(MazleWebPalette.color(MazleWebPalette.background))
         .accessibilityElement(children: .contain)
@@ -483,7 +478,7 @@ private struct WebScoreboard: View {
                     }
                 }
                 Text("LIVES")
-                    .font(WebFont.semibold(12))
+                    .font(MazleFont.semibold(12))
                     .tracking(0.6)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
             }
@@ -493,11 +488,11 @@ private struct WebScoreboard: View {
 
             VStack(spacing: 4) {
                 Text("\(max(0, puzzle.optimalMoves - game.currentAttemptMoves))")
-                    .font(WebFont.bold(24))
+                    .font(MazleFont.bold(24))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     .monospacedDigit()
                 Text("MOVES LEFT")
-                    .font(WebFont.semibold(12))
+                    .font(MazleFont.semibold(12))
                     .tracking(0.6)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
@@ -508,11 +503,11 @@ private struct WebScoreboard: View {
 
             VStack(spacing: 4) {
                 Text(elapsedString)
-                    .font(WebFont.bold(24))
+                    .font(MazleFont.bold(24))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     .monospacedDigit()
                 Text("TIME")
-                    .font(WebFont.semibold(12))
+                    .font(MazleFont.semibold(12))
                     .tracking(0.6)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
             }
@@ -594,7 +589,7 @@ private struct WebMazeBoard: View {
             if !isPlaying {
                 Button(action: onStart) {
                     Text("TAP TO PLAY")
-                        .font(WebFont.regular(13.2))
+                        .font(MazleFont.regular(13.2))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                         .padding(.horizontal, 18)
                         .frame(height: 42)
@@ -779,7 +774,7 @@ private struct WebFooter: View {
             Text("·")
             Text("Privacy")
         }
-        .font(WebFont.regular(13.2))
+        .font(MazleFont.regular(13.2))
         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
         .frame(maxWidth: .infinity)
         .frame(height: 38)
@@ -794,7 +789,7 @@ private struct WebLoadingView: View {
             ProgressView()
                 .tint(MazleWebPalette.color(MazleWebPalette.secondary))
             Text("LOADING MAZLE...")
-                .font(WebFont.bold(15))
+                .font(MazleFont.bold(15))
                 .tracking(1.2)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary).opacity(0.65))
         }
@@ -808,15 +803,15 @@ private struct WebUnavailableView: View {
     var body: some View {
         VStack(spacing: 16) {
             Text("MAZLE")
-                .font(WebFont.extraBold(32.8))
+                .font(MazleFont.extraBold(32.8))
                 .tracking(3.936)
             Text(message ?? "The daily puzzle could not be loaded.")
-                .font(.system(size: 15, design: .rounded))
+                .font(MazleFont.regular(15))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .padding(.horizontal, 28)
             Button("TRY AGAIN", action: retry)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .font(MazleFont.bold(13))
                 .padding(.horizontal, 20)
                 .frame(height: 42)
                 .background(MazleWebPalette.color(MazleWebPalette.success), in: RoundedRectangle(cornerRadius: 10))
@@ -837,7 +832,7 @@ private struct WebHelpOverlay: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
                         Text("HOW TO PLAY")
-                            .font(WebFont.extraBold(25.6))
+                            .font(MazleFont.extraBold(25.6))
                             .tracking(2.56)
                             .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                             .frame(maxWidth: .infinity)
@@ -849,14 +844,14 @@ private struct WebHelpOverlay: View {
                                 .frame(width: 48, height: 48)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text("Reach the star in 10 moves.")
-                                    .font(WebFont.semibold(17.6))
+                                    .font(MazleFont.semibold(17.6))
                                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                                     .padding(.bottom, 4)
                                 Text("5 Lives. Losing a life adds a time penalty!")
-                                    .font(WebFont.regular(14.4))
+                                    .font(MazleFont.regular(14.4))
                                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                                 Text("Solve as fast as you can!")
-                                    .font(WebFont.regular(14.4))
+                                    .font(MazleFont.regular(14.4))
                                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -898,7 +893,7 @@ private struct WebHelpOverlay: View {
 
                         WebHelpSection(title: "HINTS") {
                             Text("After you lose a life:")
-                                .font(WebFont.regular(12.8))
+                                .font(MazleFont.regular(12.8))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                                 .frame(height: 18)
                                 .padding(.bottom, 8)
@@ -911,14 +906,14 @@ private struct WebHelpOverlay: View {
                             }
                             .padding(.bottom, 8)
                             Text("Correct moves from previous attempts turn green")
-                                .font(WebFont.regular(12))
+                                .font(MazleFont.regular(12))
                                 .frame(height: 16)
                                 .multilineTextAlignment(.center)
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         }
 
                         Button("Got it!", action: dismiss)
-                            .font(WebFont.bold(16))
+                            .font(MazleFont.bold(16))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 46)
@@ -998,7 +993,7 @@ private struct WebHelpExactControl: View {
             }
             .frame(height: 48)
             Text(title)
-                .font(.system(size: 11.2, design: .rounded))
+                .font(MazleFont.regular(11.2))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .lineLimit(1)
                 .frame(height: 12.3)
@@ -1028,7 +1023,7 @@ private struct WebHelpKey: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: label.count == 1 && label != "▲" && label != "▼" ? 11 : 14, weight: .bold, design: .rounded))
+            .font(MazleFont.bold(label.count == 1 && label != "▲" && label != "▼" ? 11 : 14))
             .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
             .frame(width: 20, height: 20)
             .background(MazleWebPalette.color(0xF3F3F3))
@@ -1120,7 +1115,7 @@ private struct WebHelpDemoRow: View {
                 }
             }
             Text(label)
-                .font(.system(size: 11, design: .rounded))
+                .font(MazleFont.regular(11))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .lineLimit(1)
         }
@@ -1148,7 +1143,7 @@ private struct WebHelpLedgeDemo: View {
                 }
             }
             Text("One-way in, any out")
-                .font(.system(size: 11, design: .rounded))
+                .font(MazleFont.regular(11))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .lineLimit(1)
         }
@@ -1181,7 +1176,7 @@ private struct WebHelpSection<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(title)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(MazleFont.bold(12))
                 .tracking(1.2)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(maxWidth: .infinity)
@@ -1203,7 +1198,7 @@ private struct WebHelpControl: View {
                 .font(.system(size: 26, weight: .regular))
                 .frame(width: 42, height: 38)
             Text(title)
-                .font(.system(size: 14, design: .rounded))
+                .font(MazleFont.regular(14))
         }
         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
     }
@@ -1218,7 +1213,7 @@ private struct WebHelpTileLabel: View {
             WebLegendTile(role: role)
                 .frame(width: 88, height: 48)
             Text(title)
-                .font(.system(size: 13, design: .rounded))
+                .font(MazleFont.regular(13))
                 .multilineTextAlignment(.center)
         }
         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
@@ -1378,7 +1373,7 @@ private struct WebMenuItemButton: View {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Text(title)
-                    .font(WebFont.bold(13.12))
+                    .font(MazleFont.bold(13.12))
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                     .allowsTightening(true)
@@ -1522,12 +1517,12 @@ private struct WebDestinationHeader: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title.uppercased())
-                    .font(WebFont.extraBold(17.6))
+                    .font(MazleFont.extraBold(17.6))
                     .tracking(0.35)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                 if let subtitle {
                     Text(subtitle)
-                        .font(WebFont.semibold(12.8))
+                        .font(MazleFont.semibold(12.8))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 }
             }
@@ -1555,7 +1550,7 @@ private struct WebStatusDestination: View {
         WebModalShell(dismiss: dismiss) {
             WebDestinationHeader(title: title, icon: icon, subtitle: nil)
             Text(message)
-                .font(WebFont.regular(15))
+                .font(MazleFont.regular(15))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -1602,11 +1597,11 @@ private struct WebLeaderboardDestination: View {
 
             VStack(spacing: 2) {
                 Text("MAZLE #\(todayPuzzleNumber)")
-                    .font(WebFont.extraBold(17.6))
+                    .font(MazleFont.extraBold(17.6))
                     .tracking(0.7)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                 Text("Today")
-                    .font(WebFont.bold(12.8))
+                    .font(MazleFont.bold(12.8))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
             }
             .frame(maxWidth: .infinity)
@@ -1624,7 +1619,7 @@ private struct WebLeaderboardDestination: View {
 
                 if let response, response.entries.isEmpty {
                     Text("No entries yet — be the first!")
-                        .font(WebFont.semibold(13.6))
+                        .font(MazleFont.semibold(13.6))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -1645,13 +1640,13 @@ private struct WebLeaderboardDestination: View {
                 }
 
                 Text("Times hidden until you play")
-                    .font(WebFont.semibold(12.8))
+                    .font(MazleFont.semibold(12.8))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 12)
 
                 Text("Play today's puzzle to join the leaderboard.")
-                    .font(WebFont.regular(12.8))
+                    .font(MazleFont.regular(12.8))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -1706,7 +1701,7 @@ private struct WebHallOfFameDestination: View {
                     MazleHaptics.shared.confirm()
                 } label: {
                     Text("←")
-                        .font(WebFont.bold(23))
+                        .font(MazleFont.bold(23))
                         .foregroundStyle(MazleWebPalette.color(canGoPrevious ? MazleWebPalette.secondary : MazleWebPalette.border))
                         .frame(width: 36, height: 36)
                 }
@@ -1716,11 +1711,11 @@ private struct WebHallOfFameDestination: View {
 
                 VStack(spacing: 2) {
                     Text("MAZLE #\(DailyDate.puzzleNumber(for: selectedDate))")
-                        .font(WebFont.extraBold(17.6))
+                        .font(MazleFont.extraBold(17.6))
                         .tracking(0.7)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     Text(publicDateDisplay(selectedDate))
-                        .font(WebFont.bold(12.8))
+                        .font(MazleFont.bold(12.8))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 }
                 .frame(maxWidth: .infinity)
@@ -1731,7 +1726,7 @@ private struct WebHallOfFameDestination: View {
                     MazleHaptics.shared.confirm()
                 } label: {
                     Text("→")
-                        .font(WebFont.bold(23))
+                        .font(MazleFont.bold(23))
                         .foregroundStyle(MazleWebPalette.color(canGoNext ? MazleWebPalette.secondary : MazleWebPalette.border))
                         .frame(width: 36, height: 36)
                 }
@@ -1749,7 +1744,7 @@ private struct WebHallOfFameDestination: View {
                 })
             } else if let response, response.podium.isEmpty {
                 Text("No podium snapshot for this day yet.")
-                    .font(WebFont.semibold(13.6))
+                    .font(MazleFont.semibold(13.6))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -1835,16 +1830,16 @@ private struct WebAccountDestination: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("YOU")
-                        .font(WebFont.extraBold(10.4))
+                        .font(MazleFont.extraBold(10.4))
                         .tracking(1.1)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     Text(account?.displayName ?? "Guest")
-                        .font(WebFont.extraBold(20))
+                        .font(MazleFont.extraBold(20))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     Text(account?.mode == "user" ? "Account" : "Guest")
-                        .font(WebFont.semibold(12.8))
+                        .font(MazleFont.semibold(12.8))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1858,14 +1853,14 @@ private struct WebAccountDestination: View {
             }
 
             Text("CLASSIC")
-                .font(WebFont.extraBold(12.8))
+                .font(MazleFont.extraBold(12.8))
                 .tracking(1.35)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 18)
 
             Text("Save your name, earn skins, and sync across devices.")
-                .font(WebFont.regular(13.6))
+                .font(MazleFont.regular(13.6))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .multilineTextAlignment(.center)
                 .padding(.vertical, 8)
@@ -1887,11 +1882,11 @@ private struct WebAccountDestination: View {
                 } label: {
                     HStack {
                         Text("CHARACTER SKIN")
-                            .font(WebFont.extraBold(11.2))
+                            .font(MazleFont.extraBold(11.2))
                             .tracking(0.8)
                         Spacer()
                         Text(accountSkinId.uppercased())
-                            .font(WebFont.extraBold(11.2))
+                            .font(MazleFont.extraBold(11.2))
                             .tracking(0.6)
                     }
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
@@ -1907,7 +1902,7 @@ private struct WebAccountDestination: View {
 
                 HStack(spacing: 8) {
                     TextField("Display name", text: $nameDraft)
-                        .font(WebFont.regular(14.4))
+                        .font(MazleFont.regular(14.4))
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .textFieldStyle(.plain)
@@ -1958,14 +1953,14 @@ private struct WebAccountDestination: View {
 
             if auth.isAuthenticating {
                 ProgressView("Opening secure sign-in…")
-                    .font(WebFont.regular(12.2))
+                    .font(MazleFont.regular(12.2))
                     .tint(MazleWebPalette.color(MazleWebPalette.secondary))
                     .padding(.top, 10)
             }
 
             if let authError = auth.errorMessage {
                 Text(authError)
-                    .font(WebFont.regular(12.2))
+                    .font(MazleFont.regular(12.2))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.warning))
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
@@ -1973,14 +1968,14 @@ private struct WebAccountDestination: View {
 
             if let authMessage {
                 Text(authMessage)
-                    .font(WebFont.regular(12.2))
+                    .font(MazleFont.regular(12.2))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
             }
 
             Text("SETTINGS")
-                .font(WebFont.extraBold(12.8))
+                .font(MazleFont.extraBold(12.8))
                 .tracking(1.35)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1990,10 +1985,10 @@ private struct WebAccountDestination: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Theme")
-                        .font(WebFont.bold(14.4))
+                        .font(MazleFont.bold(14.4))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     Text(themePreference.capitalized)
-                        .font(WebFont.regular(12.2))
+                        .font(MazleFont.regular(12.2))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 }
                 Spacer()
@@ -2006,7 +2001,7 @@ private struct WebAccountDestination: View {
                     }
                 } label: {
                     Text(themePreference.uppercased())
-                        .font(WebFont.extraBold(10.4))
+                        .font(MazleFont.extraBold(10.4))
                         .tracking(0.6)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         .padding(.horizontal, 10)
@@ -2027,10 +2022,10 @@ private struct WebAccountDestination: View {
             Toggle(isOn: $autoSubmitWins) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Auto-Submit")
-                        .font(WebFont.bold(14.4))
+                        .font(MazleFont.bold(14.4))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     Text("Auto-submit wins to leaderboard")
-                        .font(WebFont.regular(12.2))
+                        .font(MazleFont.regular(12.2))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 }
             }
@@ -2123,10 +2118,10 @@ private struct WebAccountMetric: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(WebFont.extraBold(17))
+                .font(MazleFont.extraBold(17))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
             Text(label)
-                .font(WebFont.extraBold(9.2))
+                .font(MazleFont.extraBold(9.2))
                 .tracking(0.7)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
         }
@@ -2151,7 +2146,7 @@ private struct WebSupportDestination: View {
             WebDestinationHeader(title: "Support Us", icon: .support, subtitle: nil)
 
             Text("Unlock the Mazle archive and support development.")
-                .font(WebFont.regular(14.4))
+                .font(MazleFont.regular(14.4))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -2173,16 +2168,16 @@ private struct WebSupportDestination: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(product.displayName.uppercased())
-                                        .font(WebFont.extraBold(12.8))
+                                        .font(MazleFont.extraBold(12.8))
                                         .tracking(0.8)
                                     Text(product.description)
-                                        .font(WebFont.regular(11.8))
+                                        .font(MazleFont.regular(11.8))
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                 }
                                 Spacer()
                                 Text(product.displayPrice)
-                                    .font(WebFont.extraBold(14.4))
+                                    .font(MazleFont.extraBold(14.4))
                             }
                             .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                             .padding(12)
@@ -2201,14 +2196,14 @@ private struct WebSupportDestination: View {
 
             if store.serverEntitlement?.archiveAccess == true {
                 Text("ARCHIVE ACCESS ACTIVE")
-                    .font(WebFont.extraBold(12.8))
+                    .font(MazleFont.extraBold(12.8))
                     .tracking(0.8)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.success))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 14)
             } else if store.hasArchiveAccess {
                 Text("DEVICE PURCHASE VERIFIED — ACCOUNT SYNC PENDING")
-                    .font(WebFont.extraBold(11.2))
+                    .font(MazleFont.extraBold(11.2))
                     .tracking(0.7)
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.warning))
                     .multilineTextAlignment(.center)
@@ -2225,14 +2220,14 @@ private struct WebSupportDestination: View {
 
             if let errorMessage = store.errorMessage {
                 Text(errorMessage)
-                    .font(WebFont.regular(12.2))
+                    .font(MazleFont.regular(12.2))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.warning))
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
             }
 
             Text("Purchases are handled by Apple on iOS. Server entitlement verification is required before archive access is granted across devices.")
-                .font(WebFont.regular(11.4))
+                .font(MazleFont.regular(11.4))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .multilineTextAlignment(.center)
                 .padding(.top, 16)
@@ -2251,7 +2246,7 @@ private struct WebPublicLoadingCard: View {
             ProgressView()
                 .tint(MazleWebPalette.color(MazleWebPalette.secondary))
             Text(label)
-                .font(WebFont.semibold(13.6))
+                .font(MazleFont.semibold(13.6))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
         }
         .frame(maxWidth: .infinity)
@@ -2266,11 +2261,11 @@ private struct WebPublicErrorCard: View {
     var body: some View {
         VStack(spacing: 10) {
             Text("UNAVAILABLE")
-                .font(WebFont.extraBold(12.8))
+                .font(MazleFont.extraBold(12.8))
                 .tracking(1.1)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
             Text(message)
-                .font(WebFont.regular(12.8))
+                .font(MazleFont.regular(12.8))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .multilineTextAlignment(.center)
             Button("TRY AGAIN", action: retry)
@@ -2323,7 +2318,7 @@ private struct WebPublicPodiumColumn: View {
                 Color.clear.frame(width: rank == 1 ? 44 : 38, height: rank == 1 ? 44 : 38)
             }
             Text(entry?.displayName ?? "—")
-                .font(WebFont.bold(11.2))
+                .font(MazleFont.bold(11.2))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -2331,7 +2326,7 @@ private struct WebPublicPodiumColumn: View {
                 Text(rank == 1 ? "🥇" : rank == 2 ? "🥈" : "🥉")
                     .font(.system(size: 14))
                 Text(entry.map { publicTime($0.timeMs) } ?? "—")
-                    .font(WebFont.bold(10.4))
+                    .font(MazleFont.bold(10.4))
                     .monospacedDigit()
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
             }
@@ -2354,20 +2349,20 @@ private struct WebPublicLeaderboardRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text("#\(rank)")
-                .font(WebFont.bold(12.8))
+                .font(MazleFont.bold(12.8))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(width: 34, alignment: .leading)
             Text(name ?? "—")
-                .font(WebFont.bold(13.6))
+                .font(MazleFont.bold(13.6))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                 .lineLimit(1)
             Spacer(minLength: 4)
             Text(timeMs.map(publicTime) ?? "—")
-                .font(WebFont.bold(12.8))
+                .font(MazleFont.bold(12.8))
                 .monospacedDigit()
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
             Text(attempts.map { "\($0)/5" } ?? "—")
-                .font(WebFont.bold(12.2))
+                .font(MazleFont.bold(12.2))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(width: 28, alignment: .trailing)
         }
@@ -2452,16 +2447,16 @@ private struct WebStatsDestination: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("PLAYER CARD")
-                        .font(WebFont.extraBold(9.6))
+                        .font(MazleFont.extraBold(9.6))
                         .tracking(1.15)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     Text("GUEST TRAINER")
-                        .font(WebFont.extraBold(20))
+                        .font(MazleFont.extraBold(20))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     Text("ID #LOCAL")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(MazleFont.regular(12))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2475,7 +2470,7 @@ private struct WebStatsDestination: View {
             }
 
             Text("PERFORMANCE")
-                .font(WebFont.extraBold(12.8))
+                .font(MazleFont.extraBold(12.8))
                 .tracking(1.54)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2492,7 +2487,7 @@ private struct WebStatsDestination: View {
             }
 
             Text("RECENT GAMES")
-                .font(WebFont.extraBold(12.8))
+                .font(MazleFont.extraBold(12.8))
                 .tracking(1.54)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2501,7 +2496,7 @@ private struct WebStatsDestination: View {
 
             if history.isEmpty {
                 Text("No recent games yet.")
-                    .font(WebFont.regular(14.4))
+                    .font(MazleFont.regular(14.4))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -2509,14 +2504,14 @@ private struct WebStatsDestination: View {
                     ForEach(history.suffix(5).reversed()) { entry in
                         HStack {
                             Text("#\(entry.puzzleNumber)")
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .font(MazleFont.bold(13))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                             Text(entry.won ? formatWebDuration(entry.timeSeconds) : "—")
-                                .font(WebFont.bold(14.4))
+                                .font(MazleFont.bold(14.4))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                             Spacer()
                             Text(entry.won ? "\(entry.attemptsUsed)/5" : "DNF")
-                                .font(WebFont.bold(13.6))
+                                .font(MazleFont.bold(13.6))
                                 .foregroundStyle(entry.won
                                     ? MazleWebPalette.color(MazleWebPalette.success)
                                     : MazleWebPalette.color(MazleWebPalette.secondary))
@@ -2542,12 +2537,12 @@ private struct WebStatChip: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(WebFont.extraBold(17.6))
+                .font(MazleFont.extraBold(17.6))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             Text(label.uppercased())
-                .font(WebFont.bold(8))
+                .font(MazleFont.bold(8))
                 .tracking(0.4)
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .lineLimit(1)
@@ -2590,11 +2585,11 @@ private struct WebRecentPuzzlesDestination: View {
             if let archiveError {
                 VStack(spacing: 8) {
                     Text("LOCKED DAY")
-                        .font(WebFont.extraBold(12.8))
+                        .font(MazleFont.extraBold(12.8))
                         .tracking(1.1)
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                     Text(archiveError)
-                        .font(WebFont.regular(12.8))
+                        .font(MazleFont.regular(12.8))
                         .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         .multilineTextAlignment(.center)
                     Button("BACK TO TODAY", action: dismiss)
@@ -2609,7 +2604,7 @@ private struct WebRecentPuzzlesDestination: View {
 
             if !game.completed && game.totalMoves > 0 {
                 Text("Finish current puzzle first")
-                    .font(WebFont.semibold(12.8))
+                    .font(MazleFont.semibold(12.8))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
@@ -2623,20 +2618,20 @@ private struct WebRecentPuzzlesDestination: View {
                     let entry = historyByDate[date]
                     HStack(spacing: 10) {
                         Text("#\(DailyDate.puzzleNumber(for: date))")
-                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .font(MazleFont.bold(16))
                             .foregroundStyle(MazleWebPalette.color(entry == nil ? MazleWebPalette.text : MazleWebPalette.secondary))
                             .frame(width: 58, alignment: .leading)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(relativePuzzleDate(date))
-                                .font(WebFont.bold(12.8))
+                                .font(MazleFont.bold(12.8))
                             Text(date)
-                                .font(.system(size: 10.4, design: .monospaced))
+                                .font(MazleFont.regular(10.4))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         }
                         Spacer()
                         if let entry {
                             Text(entry.won ? formatWebDuration(entry.timeSeconds) : "DNF")
-                                .font(WebFont.bold(13.6))
+                                .font(MazleFont.bold(13.6))
                                 .foregroundStyle(MazleWebPalette.color(entry.won ? MazleWebPalette.success : MazleWebPalette.secondary))
                         } else {
                             Button {
@@ -2652,7 +2647,7 @@ private struct WebRecentPuzzlesDestination: View {
                                 }
                             } label: {
                                 Text(attemptedDate == date && archiveError != nil ? "LOCKED" : game.isLoading && attemptedDate == date ? "LOADING" : "PLAY")
-                                    .font(WebFont.extraBold(11.2))
+                                    .font(MazleFont.extraBold(11.2))
                                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                                     .padding(.horizontal, 10)
                                     .frame(height: 30)
@@ -2670,7 +2665,7 @@ private struct WebRecentPuzzlesDestination: View {
             }
 
             Text("These puzzles are always free to play")
-                .font(WebFont.regular(12.8))
+                .font(MazleFont.regular(12.8))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .padding(.top, 18)
         }
@@ -2746,25 +2741,25 @@ private struct WebResultView: View {
                             .padding(.bottom, 4)
 
                         Text(game.won ? "VICTORY" : "GAME OVER")
-                            .font(WebFont.extraBold(25.6))
+                            .font(MazleFont.extraBold(25.6))
                             .tracking(1.6)
                             .foregroundStyle(game.won
                                 ? MazleWebPalette.color(MazleWebPalette.success)
                                 : MazleWebPalette.color(MazleWebPalette.playerEdge))
 
                         Text("\(mapEmoji) Mazle #\(game.puzzleNumber)")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .font(MazleFont.bold(14))
                             .tracking(1.1)
                             .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                             .padding(.top, 3)
 
                         VStack(spacing: 0) {
                             Text(game.formattedElapsedTime)
-                                .font(.system(size: 38, weight: .heavy, design: .rounded))
+                                .font(MazleFont.extraBold(38))
                                 .monospacedDigit()
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                             Text("TOTAL TIME")
-                                .font(.system(size: 12.8, weight: .semibold, design: .rounded))
+                                .font(MazleFont.semibold(12.8))
                                 .tracking(1.2)
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         }
@@ -2773,20 +2768,20 @@ private struct WebResultView: View {
 
                         if !game.won {
                             Text("Best Attempt: \(bestAttempt)/\(optimalMoves) moves")
-                                .font(WebFont.regular(14.4))
+                                .font(MazleFont.regular(14.4))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                                 .padding(.bottom, 12)
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
                             Text("ATTEMPTS")
-                                .font(.system(size: 12.8, weight: .bold, design: .rounded))
+                                .font(MazleFont.bold(12.8))
                                 .tracking(1.1)
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                             ForEach(Array(attemptRows.enumerated()), id: \.offset) { index, row in
                                 HStack(spacing: 8) {
                                     Text("\(index + 1)")
-                                        .font(.system(size: 12.8, weight: .bold, design: .rounded))
+                                        .font(MazleFont.bold(12.8))
                                         .frame(width: 14)
                                     GeometryReader { rowProxy in
                                         ZStack(alignment: .leading) {
@@ -2801,7 +2796,7 @@ private struct WebResultView: View {
                                     }
                                     .frame(height: 10)
                                     Text("\(row.progress)/\(optimalMoves)")
-                                        .font(.system(size: 12.8, weight: .bold, design: .rounded))
+                                        .font(MazleFont.bold(12.8))
                                         .monospacedDigit()
                                         .frame(width: 38, alignment: .trailing)
                                 }
@@ -2834,7 +2829,7 @@ private struct WebResultView: View {
 
                         VStack(spacing: 8) {
                             Text("Help us keep building new features!")
-                                .font(WebFont.regular(12.8))
+                                .font(MazleFont.regular(12.8))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
 
                             HStack(spacing: 16) {
@@ -2849,7 +2844,7 @@ private struct WebResultView: View {
                                 }
                                 .accessibilityLabel("Share feedback")
                             }
-                            .font(WebFont.regular(12))
+                            .font(MazleFont.regular(12))
                             .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                             .underline()
                         }
@@ -2858,11 +2853,11 @@ private struct WebResultView: View {
                         VStack(spacing: 4) {
                             TimelineView(.periodic(from: Date(), by: 1)) { context in
                                 Text("Next puzzle in \(webResultCountdown(from: context.date))")
-                                    .font(WebFont.semibold(13.6))
+                                    .font(MazleFont.semibold(13.6))
                                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
                             }
                             Text("Play the last 7 days of puzzles")
-                                .font(WebFont.regular(12))
+                                .font(MazleFont.regular(12))
                                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                         }
                         .frame(maxWidth: .infinity)
@@ -2945,7 +2940,7 @@ private struct WebFeedbackOverlay: View {
             WebDestinationHeader(title: "Share feedback", icon: .support, subtitle: nil)
 
             Text("Rate your experience (optional):")
-                .font(WebFont.semibold(13.6))
+                .font(MazleFont.semibold(13.6))
                 .foregroundStyle(MazleWebPalette.color(MazleWebPalette.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 12)
@@ -2957,7 +2952,7 @@ private struct WebFeedbackOverlay: View {
                         MazleHaptics.shared.confirm()
                     } label: {
                         Text(rating.map { value <= $0 ? "★" : "☆" } ?? "☆")
-                            .font(WebFont.bold(28))
+                            .font(MazleFont.bold(28))
                             .foregroundStyle(
                                 rating.map { value <= $0 ? MazleWebPalette.color(MazleWebPalette.warning) : MazleWebPalette.color(MazleWebPalette.border) }
                                     ?? MazleWebPalette.color(MazleWebPalette.border)
@@ -2973,7 +2968,7 @@ private struct WebFeedbackOverlay: View {
             .padding(.vertical, 6)
 
             TextEditor(text: $feedbackText)
-                .font(WebFont.regular(14))
+                .font(MazleFont.regular(14))
                 .frame(height: 124)
                 .padding(8)
                 .background(MazleWebPalette.color(MazleWebPalette.surface), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -2986,7 +2981,7 @@ private struct WebFeedbackOverlay: View {
 
             if let errorMessage {
                 Text(errorMessage)
-                    .font(WebFont.regular(12.8))
+                    .font(MazleFont.regular(12.8))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.playerEdge))
                     .multilineTextAlignment(.center)
                     .padding(.top, 8)
@@ -2994,7 +2989,7 @@ private struct WebFeedbackOverlay: View {
 
             if state == .sent {
                 Text("Thanks for helping us improve Mazle!")
-                    .font(WebFont.semibold(13.6))
+                    .font(MazleFont.semibold(13.6))
                     .foregroundStyle(MazleWebPalette.color(MazleWebPalette.success))
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
@@ -3069,7 +3064,7 @@ private struct WebResultCharacter: View {
 private struct WebGreenButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .bold, design: .rounded))
+            .font(MazleFont.bold(13))
             .foregroundStyle(.white)
             .padding(.horizontal, 20)
             .frame(height: 42)
@@ -3081,7 +3076,7 @@ private struct WebGreenButtonStyle: ButtonStyle {
 private struct WebOutlineButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .bold, design: .rounded))
+            .font(MazleFont.bold(13))
             .foregroundStyle(MazleWebPalette.color(MazleWebPalette.text))
             .padding(.horizontal, 20)
             .frame(height: 42)
@@ -3103,9 +3098,9 @@ private struct PremiumView: View {
             List {
                 Section {
                     Label("Archive access", systemImage: "archivebox.fill")
-                        .font(.headline)
+                        .font(MazleFont.semibold(17))
                     Text("The iOS purchase path is StoreKit 2. Product verification and server entitlement sync will be connected before release.")
-                        .font(.subheadline)
+                        .font(MazleFont.regular(15))
                         .foregroundStyle(.secondary)
                 }
 
@@ -3127,12 +3122,12 @@ private struct PremiumView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(product.displayName)
                                         Text(product.description)
-                                            .font(.caption)
+                                            .font(MazleFont.regular(12))
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Text(product.displayPrice)
-                                        .fontWeight(.semibold)
+                                        .font(MazleFont.semibold(17))
                                 }
                             }
                         }

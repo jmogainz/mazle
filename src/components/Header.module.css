@@ -32,11 +32,12 @@
 }
 
 .logoText {
-  font-family: var(--font-nunito, 'Nunito', var(--font-system));
+  font-family: var(--font-main);
   font-size: calc(2.05rem * var(--ui-scale));
   font-weight: 800;
   color: var(--color-text);
   letter-spacing: 0.12em;
+  text-indent: 0.12em;
   text-transform: uppercase;
   transition: font-size 0.15s ease-out;
   margin: 0;
@@ -45,7 +46,7 @@
 .puzzleInfo {
   display: block;
   max-width: 100%;
-  font-family: var(--font-nunito, 'Nunito', var(--font-system));
+  font-family: var(--font-main);
   font-size: calc(0.9rem * var(--ui-scale));
   font-weight: 700;
   color: var(--color-secondary);
@@ -230,7 +231,7 @@
 }
 
 .streakNumber {
-  font-family: var(--font-nunito, 'Nunito', var(--font-system));
+  font-family: var(--font-main);
   font-size: calc(0.95rem * var(--ui-scale));
   font-weight: 800;
   line-height: 1;

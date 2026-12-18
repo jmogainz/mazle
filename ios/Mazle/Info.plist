@@ -33,6 +33,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>MazleDaily-Regular.ttf</string>
+		<string>MazleDaily-SemiBold.ttf</string>
+		<string>MazleDaily-Bold.ttf</string>
+		<string>MazleDaily-ExtraBold.ttf</string>
+		<string>MazleDaily-Black.ttf</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>

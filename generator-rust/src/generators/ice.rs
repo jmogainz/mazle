@@ -3028,7 +3028,18 @@ fn calculate_early_divergence(
 
         // Weight earlier positions exponentially higher
         // Position 0 weight = 1.0, Position 4 weight ≈ 0.37, Position 9 weight ≈ 0.14
-        let position_weight = (-0.2 * i as f64).exp();
+        // Pin exp(-0.2*i) for daily diagnostics: platform libm rounding
+        // must not change the serialized result on a different target.
+        const DAILY_WEIGHTS: [f64; 10] = [
+            1.0, 0.8187307530779818, 0.6703200460356393, 0.5488116360940264,
+            0.44932896411722156, 0.36787944117144233, 0.301194211912202,
+            0.24659696394160643, 0.20189651799465538, 0.16529888822158653,
+        ];
+        let position_weight = if path_len == 11 {
+            DAILY_WEIGHTS[i]
+        } else {
+            (-0.2 * i as f64).exp()
+        };
 
         weighted_divergence += alt_count as f64 * position_weight;
         max_possible += 3.0 * position_weight; // Max 3 alternatives per position
@@ -4753,6 +4764,50 @@ fn pick_size(rng: &mut SeededRandom) -> (usize, usize) {
     rng.random_choice(&SIZE_OPTIONS)
 }
 
+mod search;
+
+fn puzzle_data(
+    tiles: &[Vec<TileType>],
+    start: Position,
+    goal: Position,
+    optimal_path: Vec<Position>,
+    psych_metrics: &PsychMetrics,
+    selected_batch: Option<usize>,
+) -> PuzzleData {
+    let (width, height) = (tiles[0].len(), tiles.len());
+    let optimal_moves = optimal_path.len() as i32 - 1;
+    let base_score = psych_metrics.psychology_score;
+    PuzzleData {
+        width,
+        height,
+        tiles: tiles
+            .iter()
+            .map(|row| row.iter().map(|t| *t as u8).collect())
+            .collect(),
+        start,
+        goal,
+        optimal_moves,
+        solution_path: Some(optimal_path),
+        difficulty_score: Some(base_score.round() as i32), // Store base score without bonus
+        selected_batch,
+        // Original metrics (Phase 0)
+        counter_intuitive_moves: Some(psych_metrics.counter_intuitive_moves),
+        attractive_decoys: Some(psych_metrics.attractive_decoys),
+        commitment_gates: Some(psych_metrics.commitment_gates),
+        false_progress_paths: Some(psych_metrics.false_progress_paths),
+        // Path structure metrics (Phase 1)
+        path_locality: Some(psych_metrics.path_locality),
+        direction_changes: Some(psych_metrics.direction_changes),
+        backtrack_depth: Some(psych_metrics.backtrack_depth),
+        decision_ambiguity: Some(psych_metrics.decision_ambiguity),
+        // Path diversity metrics (Phase 2)
+        near_optimal_paths: Some(psych_metrics.near_optimal_paths),
+        path_overlap: if PREFILTER_ENABLE_OLAP_BEST { Some(psych_metrics.path_overlap) } else { None },
+        path_overlap_avg: Some(psych_metrics.path_overlap_avg),
+        early_divergence: Some(psych_metrics.early_divergence),
+    }
+}
+
 #[allow(unused_variables)]
 pub fn generate_puzzle(seed: &str, config: &GenerationConfig) -> PuzzleData {
     generate_puzzle_with_cancel(seed, config, None).expect("uncancelable generation should not fail")
@@ -4763,6 +4818,11 @@ pub fn generate_puzzle_with_cancel(
     config: &GenerationConfig,
     cancel_flag: Option<Arc<AtomicBool>>,
 ) -> Result<PuzzleData, ()> {
+    // The ten-move daily has its own bounded objective. Preserve the
+    // configurable generator for non-daily move counts.
+    if config.target_moves.unwrap_or(10) == 10 {
+        return search::generate(seed, config, cancel_flag);
+    }
     // Create per-run context for isolated tracking
     #[cfg(not(target_arch = "wasm32"))]
     let ctx = Arc::new(GenerationContext::new(seed));
@@ -5367,35 +5427,7 @@ pub fn generate_puzzle_with_cancel(
             let base_score = psych_metrics.psychology_score;
             let score = base_score + get_strategy_bonus(strategy);
 
-            let puzzle = PuzzleData {
-                width,
-                height,
-                tiles: tiles
-                    .iter()
-                    .map(|row| row.iter().map(|t| *t as u8).collect())
-                    .collect(),
-                start,
-                goal,
-                optimal_moves,
-                solution_path: Some(optimal_path),
-                difficulty_score: Some(base_score.round() as i32), // Store base score without bonus
-                selected_batch: None, // Will be set when puzzle is selected
-                // Original metrics (Phase 0)
-                counter_intuitive_moves: Some(psych_metrics.counter_intuitive_moves),
-                attractive_decoys: Some(psych_metrics.attractive_decoys),
-                commitment_gates: Some(psych_metrics.commitment_gates),
-                false_progress_paths: Some(psych_metrics.false_progress_paths),
-                // Path structure metrics (Phase 1)
-                path_locality: Some(psych_metrics.path_locality),
-                direction_changes: Some(psych_metrics.direction_changes),
-                backtrack_depth: Some(psych_metrics.backtrack_depth),
-                decision_ambiguity: Some(psych_metrics.decision_ambiguity),
-                // Path diversity metrics (Phase 2)
-                near_optimal_paths: Some(psych_metrics.near_optimal_paths),
-                path_overlap: if PREFILTER_ENABLE_OLAP_BEST { Some(psych_metrics.path_overlap) } else { None },
-                path_overlap_avg: Some(psych_metrics.path_overlap_avg),
-                early_divergence: Some(psych_metrics.early_divergence),
-            };
+            let puzzle = puzzle_data(&tiles, start, goal, optimal_path, &psych_metrics, None);
 
             Some(((puzzle, applied_traps), score))
         });

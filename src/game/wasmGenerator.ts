@@ -4,10 +4,10 @@
  * Manages puzzle generation via two backends (both produce identical puzzles):
  * 
  * 1. 🦀 Rust HTTP Server - Runs on server with rayon parallelism (port 8080)
- * 2. 🔷 WASM - Runs in a dedicated web worker (single-threaded)
+ * 2. 🔷 WASM - Runs in a dedicated worker with a local search pool
  * 
  * The WASM backend runs in a dedicated worker (generationWorker.ts) to
- * keep the main thread responsive during generation (~200-500ms).
+ * keep the main thread responsive during generation.
  */
 
 import type { PuzzleData } from './types';
@@ -133,7 +133,7 @@ export function cancelWasmRequest(seed: string): boolean {
   });
   wasmInFlight.delete(seed);
 
-  // WASM generation blocks the worker thread; termination is the only reliable cancel.
+  // Terminating the coordinator also stops its nested search workers.
   resetWasmWorker();
   return cancelled;
 }

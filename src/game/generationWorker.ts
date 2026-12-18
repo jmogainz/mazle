@@ -2,7 +2,7 @@
  * Dedicated Web Worker for WASM puzzle generation.
  *
  * Runs WASM generation off the main thread to prevent UI freezing.
- * WASM runs single-threaded (no rayon thread pool) for optimal performance.
+ * A coordinator ranks deterministic batches from independent WASM instances.
  */
 
 // Worker message types
@@ -66,9 +66,59 @@ type WorkerResponse = GenerateResponse | ErrorResponse | ReadyResponse | LogResp
 let wasm: typeof import('../wasm/generator/mazle_generator') | null = null;
 let initialized = false;
 
-/**
- * Initialize the WASM module (single-threaded, no rayon thread pool)
- */
+// Start child workers only for actual local generation. Merely checking
+// generator status or using the HTTP backend needs no pool.
+let compiled: WebAssembly.Module;
+let usePool = typeof Worker !== 'undefined' && navigator.hardwareConcurrency > 1;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+const pool: Worker[] = [];
+
+function disposePool() {
+  for (const worker of pool) worker.terminate();
+  pool.length = 0;
+}
+
+function send(worker: Worker, data: WebAssembly.Module | Uint8Array): Promise<Uint8Array> {
+  // Cover silent worker exits as well as initialization failures.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<Uint8Array>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('WASM search worker timeout')), 5000);
+    worker.onmessage = event => resolve(event.data);
+    worker.onerror = event => {
+      event.preventDefault();
+      reject(new Error(event.message || 'WASM search worker failed'));
+    };
+    worker.onmessageerror = () => reject(new Error('Invalid WASM search message'));
+    worker.postMessage(data);
+  }).finally(() => clearTimeout(timer));
+}
+
+async function preparePool() {
+  clearTimeout(idleTimer);
+  if (pool.length) return;
+  const start = performance.now();
+  const count = Math.min(navigator.hardwareConcurrency, 14);
+  for (let i = 0; i < count; i++) {
+    pool.push(new Worker(new URL('./searchWorker.ts', import.meta.url), { type: 'module' }));
+  }
+  await Promise.all(pool.map(worker => send(worker, compiled)));
+  console.log('[Worker] Search pool ready', count, performance.now() - start);
+}
+
+async function dispatch(jobs: Uint8Array[]) {
+  const results = new Array<Uint8Array>(jobs.length);
+  let next = 0;
+  // Workers take the next available job. Return results in stream order
+  // even when a later restart finishes before an earlier one.
+  await Promise.all(pool.map(async worker => {
+    while (next < jobs.length) {
+      const index = next++;
+      results[index] = await send(worker, jobs[index]);
+    }
+  }));
+  return results;
+}
+
 async function initialize(): Promise<void> {
   if (initialized) return;
 
@@ -78,18 +128,14 @@ async function initialize(): Promise<void> {
 
     // Dynamic import of the WASM module
     wasm = await import('../wasm/generator/mazle_generator');
-    await wasm.default();
-
-    // Ensure panic hook/logger are initialized even if wasm-bindgen start hook didn't run.
-    try {
-      wasm.wasm_init();
-    } catch {
-      // ignore
-    }
+    const url = new URL('../wasm/generator/mazle_generator_bg.wasm', import.meta.url);
+    const binary = await fetch(url);
+    if (!binary.ok) throw new Error(`WASM load failed (${binary.status})`);
+    compiled = await WebAssembly.compile(await binary.arrayBuffer());
+    wasm.initSync({ module: compiled });
 
     const loadElapsed = performance.now() - loadStart;
     console.log(`[Worker] WASM loaded in ${loadElapsed.toFixed(0)}ms`);
-    console.log('[Worker] Running single-threaded (no wasm thread pool)');
 
     initialized = true;
 
@@ -112,7 +158,7 @@ async function initialize(): Promise<void> {
 }
 
 /**
- * Generate a puzzle (synchronous, blocks this worker thread).
+ * Generate a puzzle with the same fallback when subworkers are unavailable.
  */
 async function generate(
   id: number,
@@ -134,12 +180,22 @@ async function generate(
     console.log(`[Worker] Generating puzzle for seed: ${seed}`);
     const startTime = performance.now();
 
-    // Generate puzzle (this blocks until complete)
     let puzzle;
     const shouldUseConfig =
       closenessThreshold !== undefined || (startBatch !== undefined && startBatch > 0);
 
-    if (shouldUseConfig) {
+    if (usePool) {
+      try {
+        await preparePool();
+        puzzle = await wasm.generateParallel(seed, shouldUseConfig ? startBatch ?? 0 : 0, dispatch);
+        idleTimer = setTimeout(disposePool, 30000);
+      } catch (error) {
+        disposePool();
+        usePool = false;
+        console.warn('[Worker] Retrying with one WASM instance', String(error));
+      }
+    }
+    if (!usePool && shouldUseConfig) {
       // Create config object matching Rust's GenerationConfig
       const config: Record<string, unknown> = {
         // Default other values as they aren't exposed yet
@@ -153,7 +209,7 @@ async function generate(
       }
 
       puzzle = wasm.generateWithConfig(seed, config);
-    } else {
+    } else if (!usePool) {
       puzzle = wasm.generateIce(seed);
     }
 
@@ -181,19 +237,18 @@ async function generate(
   }
 }
 
-// Message handler
+// Serialize requests because generation now yields between batches.
+const ready = initialize();
+let queue = ready;
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const { data } = event;
 
   switch (data.type) {
     case 'init':
-      await initialize();
+      await ready;
       break;
     case 'generate':
-      await generate(data.id, data.seed, data.startBatch, data.closenessThreshold);
+      queue = queue.then(() => generate(data.id, data.seed, data.startBatch, data.closenessThreshold));
       break;
   }
 };
-
-// Auto-initialize when worker starts
-initialize();

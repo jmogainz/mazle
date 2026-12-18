@@ -252,40 +252,72 @@ fn score_bounds_preserve_ties_and_only_skip_losing_edits() {
     assert!(skipped > 0);
 }
 
-#[test]
-fn fallback_preserves_rivals_and_viable_finishes() {
-    // Independent counts from tools/rivals.py and tools/audit.py.
-    let p = generate_puzzle_with_cancel("astra-r2-10", &GenerationConfig::default(), None).unwrap();
-    let b = Board {
-        tiles: p.tiles.concat().try_into().unwrap(),
-        start: pos_index(&p.start, W),
-        goal: pos_index(&p.goal, W),
-    };
-    let graph = Graph::build(&b).unwrap();
-    let m = Rivals::collect(&graph, &b);
-    assert_eq!(m.total.iter().sum::<i32>(), 50);
-    assert_eq!(m.count[2], 10);
+// Both seeds reached the original three-wave cap. Exercise the same state
+// machine as native and pooled WASM and inspect the judge's actual decision.
+fn continued_search(seed: &str, min_finishes: usize) {
+    let mut search = Search::new(seed, 0);
+    let mut jobs = search.restarts();
+    loop {
+        let pool = jobs
+            .into_par_iter()
+            .filter_map(|job| job.run(None))
+            .collect();
+        let Some(next) = search.advance(seed, pool, None).unwrap() else {
+            break;
+        };
+        jobs = next;
+    }
+    assert!(search.wave > 3);
+    let (board, rank) = search.best.unwrap();
+    assert!(rank >= QUALIFIED);
+    let graph = Graph::build(&board).unwrap();
+    assert!(Rivals::collect(&graph, &board).diverse());
     let mut finishes = [false; 4];
-    for p in graph.prev[b.goal].iter() {
+    for p in graph.prev[board.goal].iter() {
         if graph.from[p] <= MOVES {
-            finishes[direction(p, b.goal)] = true;
+            finishes[direction(p, board.goal)] = true;
         }
     }
-    assert!(finishes.into_iter().all(|v| v));
-    assert_eq!(p.difficulty_score, Some(21610));
+    assert!(finishes.into_iter().filter(|v| *v).count() >= min_finishes);
+    assert_eq!(finish(board, 0).unwrap().optimal_moves, 10);
 }
 
 #[test]
-fn deficient_fallback_gains_independent_routes() {
-    let p = generate_puzzle_with_cancel("astra-holdout-30", &GenerationConfig::default(), None)
-        .unwrap();
-    let b = Board {
+fn pack_fallback_continues_until_qualified() {
+    continued_search("astra-r2-10", 3);
+}
+
+#[test]
+fn deficient_fallback_continues_until_qualified() {
+    continued_search("astra-holdout-30", 2);
+}
+
+#[test]
+fn only_exhaustion_returns_an_unqualified_reserve() {
+    // Simulate an unsuccessful final round with a known viable reserve.
+    let p = generate_puzzle_with_cancel("astra-r2-01", &GenerationConfig::default(), None).unwrap();
+    let board = Board {
         tiles: p.tiles.concat().try_into().unwrap(),
         start: pos_index(&p.start, W),
         goal: pos_index(&p.goal, W),
     };
-    let g = Graph::build(&b).unwrap();
-    assert!(refine::valid(&g, &b));
-    assert!(Rivals::collect(&g, &b).total.iter().sum::<i32>() >= 40);
-    assert_eq!(p.optimal_moves, 10);
+    let mut search = Search::new("cap", 0);
+    search.wave = MAX_WAVES - 1;
+    // Offset the score so even a qualifying bonus cannot reach the threshold.
+    for wave in [MAX_WAVES - 1, MAX_WAVES] {
+        search.round = ROUNDS.len();
+        let next = search
+            .advance("cap", vec![(board.clone(), -QUALIFIED)], None)
+            .unwrap();
+        if wave < MAX_WAVES {
+            assert_eq!(next.unwrap().len(), RESTARTS);
+            assert!(search.best.is_none());
+            assert!(search.reserve.is_some());
+        } else {
+            assert!(next.is_none());
+            let (fallback, rank) = search.best.as_ref().unwrap();
+            assert!(*rank < QUALIFIED);
+            assert_eq!(fallback.tiles, board.tiles);
+        }
+    }
 }

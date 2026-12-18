@@ -2,7 +2,6 @@
 //! itineraries around it. A graph node is a stop. Traces (in route.rs)
 //! also remember the intervening ice. Selection uses only integers.
 mod planners;
-mod refine;
 mod route;
 use super::{
     calculate_psychology_score, find_optimal_path, index_to_pos, puzzle_data, Arc, AtomicBool,
@@ -21,7 +20,9 @@ const MOVES: u8 = 10;
 const INF: u8 = 255;
 const RESTARTS: usize = 84;
 const POLISH: usize = 36;
-const WAVES: usize = 3;
+// Stop at the first qualifying wave. This guard bounds work even if a
+// particular stream repeatedly fails. Scheduling never affects the limit.
+const MAX_WAVES: usize = 64;
 // Reserve a separate range in the final ranking for layouts passing
 // the structural checks. This is a search budget switch, never seconds.
 const QUALIFIED: i32 = 1_000_000;
@@ -717,7 +718,7 @@ impl Search {
         let mut rng = ChaCha8Rng::seed_from_u64(hash);
         rng.set_stream(start_batch as u64);
         // Deterministic effort, even across devices with different defaults
-        // for the old closeness filter. Keep the strongest result at the cap.
+        // for the old closeness filter. Keep a valid reserve only for cap exhaustion.
         let foil = roll(&mut rng, 5) == 0;
 
         Self {
@@ -752,7 +753,7 @@ impl Search {
             info!("daily search initialized {}/{RESTARTS}", pool.len());
             if pool.is_empty() {
                 let starter = (0..16)
-                    .find_map(|i| restart(i, self.foil, flag))
+                    .find_map(|_| restart(self.rng.next_u64(), self.foil, flag))
                     .ok_or(())?;
                 pool.push(starter);
             }
@@ -776,24 +777,15 @@ impl Search {
         let (board, score) = judge_pool(pool, flag, &mut self.reserve)?;
         let wave = self.wave;
         info!(
-            "[{seed}] search wave {wave}/{WAVES} qualified={} ranking={}",
+            "[{seed}] search wave {wave}/{MAX_WAVES} qualified={} ranking={}",
             score >= QUALIFIED,
             score % QUALIFIED
         );
-        if self.best.as_ref().is_none_or(|&(_, s)| score > s) {
-            self.best = Some((board, score));
-        }
-        if score >= QUALIFIED || wave == WAVES {
-            let (winner, rank) = self.best.take().ok_or(())?;
-            let graph = Graph::build(&winner).ok_or(())?;
-            let valid = refine::valid(&graph, &winner);
-            let result = if rank >= QUALIFIED && valid {
-                (winner, rank)
+        if score >= QUALIFIED || wave == MAX_WAVES {
+            let result = if score >= QUALIFIED {
+                (board, score)
             } else {
-                refine::polish(&winner, &graph, rank, valid, flag)?
-                    .or_else(|| valid.then_some((winner, rank)))
-                    .or_else(|| self.reserve.take())
-                    .ok_or(())?
+                self.reserve.take().ok_or(())?
             };
             info!(
                 "[{seed}] final qualified={} ranking={}",
@@ -852,6 +844,22 @@ fn finish(board: Board, start_batch: usize) -> Result<PuzzleData, ()> {
     ))
 }
 
+// Retain an unmodified finalist that clears the old fallback floors.
+// Qualification itself still uses the stricter judge in planners.rs.
+fn valid_reserve(graph: &Graph, board: &Board) -> bool {
+    let rivals = Rivals::collect(graph, board);
+    let mut finishes = [false; 4];
+    for p in graph.prev[board.goal].iter() {
+        if graph.from[p] <= MOVES {
+            finishes[direction(p, board.goal)] = true;
+        }
+    }
+    rivals.total.iter().sum::<i32>() >= 40
+        && rivals.count[2] >= 2
+        && Route::new(graph.path(board)).cross >= 3
+        && finishes.into_iter().filter(|v| *v).count() >= 2
+}
+
 fn judge_pool(
     pool: Vec<Candidate>,
     flag: Option<&AtomicBool>,
@@ -863,7 +871,10 @@ fn judge_pool(
         .map(|(b, s)| {
             let graph = Graph::build(&b).unwrap();
             let value = graph.judge(&b, s);
-            if reserve.as_ref().is_none_or(|(_, v)| value > *v) && refine::valid(&graph, &b) {
+            if value < QUALIFIED
+                && reserve.as_ref().is_none_or(|(_, v)| value > *v)
+                && valid_reserve(&graph, &b)
+            {
                 *reserve = Some((b.clone(), value));
             }
             if value >= QUALIFIED {

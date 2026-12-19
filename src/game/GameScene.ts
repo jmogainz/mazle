@@ -704,6 +704,9 @@ export class GameScene extends Phaser.Scene {
     // Final life: keep the board state and freeze moves remaining at 0.
     if (this.gameState.lives <= 0) {
       this.gameState.currentAttemptMoves = this.getAttemptMoveLimit();
+      if (this.hintsEnabled) {
+        this.redrawHintOverlays();
+      }
       emitGameEvent('stateUpdate', { ...this.gameState });
       emitGameEvent('lifeLost', {
         lives: this.gameState.lives,
@@ -884,7 +887,6 @@ export class GameScene extends Phaser.Scene {
     this.clearAnalysis();
     this.analysisInProgress = true;
 
-    // Crossfade discovery hints smoothly instead of flashing them off in one frame
     const hadVisibleHints = this.hintTileContainers.length > 0;
     this.fadeOutHintOverlays(320);
 
@@ -897,22 +899,9 @@ export class GameScene extends Phaser.Scene {
     const ghostStartY = this.offsetY + path[0].y * TILE_SIZE + TILE_SIZE / 2 - this.tileFaceLift;
 
     const ghost = this.add.container(ghostStartX, ghostStartY);
-    ghost.setAlpha(hadVisibleHints ? 0 : 0.6);
+    ghost.setAlpha(0.6);
     ghost.setDepth(15); // Above hint tiles, below UI
     this.analysisObjects.push(ghost);
-
-    if (hadVisibleHints) {
-      const ghostFadeTween = this.tweens.add({
-        targets: ghost,
-        alpha: 0.6,
-        duration: 220,
-        ease: 'Quad.easeOut',
-      });
-      if (this.gameState.isPaused) {
-        ghostFadeTween.pause();
-      }
-      this.analysisTweens.push(ghostFadeTween);
-    }
 
     // Draw ghost body (same as player but tinted)
     const body = this.add.graphics();
@@ -1528,7 +1517,9 @@ export class GameScene extends Phaser.Scene {
     this.gameState.isComplete = true;
     this.player.setVisible(false);
     this.clearAnalysis();
-    this.fadeOutHintOverlays(260);
+    if (this.hintsEnabled && this.hintTileContainers.length === 0) {
+      this.redrawHintOverlays();
+    }
     this.drawUserAttemptPaths(onComplete);
   }
 

@@ -2959,11 +2959,12 @@ export default function Home() {
     }
     const attempts = gameResult?.attempts ?? previousResult?.attempts;
     if (attempts && gameControlsRef.current) {
+      deadFiguresShownRef.current = false;
       gameControlsRef.current.showAnalysis(attempts);
     }
   }, [gameResult?.attempts, previousResult?.attempts]);
 
-  const showDefaultResultView = useCallback(() => {
+  const showDefaultResultView = useCallback((forceDeadFigures = false) => {
     if (playModeRef.current === 'trail') {
       showAnalysis();
       return;
@@ -2976,14 +2977,15 @@ export default function Home() {
       showAnalysis();
       return;
     }
-    if (solutionShown || hasPersistedSolutionShown()) {
+    const alreadyRevealed = solutionShown || hasPersistedSolutionShown();
+    if (!forceDeadFigures && alreadyRevealed) {
       setSolutionShown(true);
       setShowReplayButton(false);
       setAnalysisAnimationComplete(false);
       showAnalysis();
       return;
     }
-    setSolutionShown(false);
+    setSolutionShown(alreadyRevealed);
     setAnalysisAnimationComplete(false);
     setShowReplayButton(true);
     if (!deadFiguresShownRef.current) {
@@ -2998,6 +3000,7 @@ export default function Home() {
     }
     setShowReplayButton(false); // Hide button while replaying
     setAnalysisAnimationComplete(false); // Reset animation state
+    deadFiguresShownRef.current = false;
     gameControlsRef.current?.replayAnalysis();
     // Blur active element to clear any stuck hover/focus state on mobile
     if (document.activeElement instanceof HTMLElement) {
@@ -3157,7 +3160,7 @@ export default function Home() {
     if (showInlineResult || isFreshCompletion) {
       setShowInlineResult(true);
       setIsPlaying(false);
-      showDefaultResultView();
+      showDefaultResultView(true);
     }
     // Otherwise, return to "View Result" overlay state
   }, [showDefaultResultView, showInlineResult, isFreshCompletion]);

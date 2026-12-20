@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useLessonMeasurement } from '@/lib/measurement/useLessonMeasurement'; // measurement-only
 import Image from 'next/image';
 import { GameMode, HINTS_ENABLED } from '@/game/types';
 import { arrow, Direction, goal, start, steps } from './helpContent';
@@ -27,6 +28,7 @@ interface HelpModalProps {
 }
 
 export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode = 'trail' }: HelpModalProps) {
+  const lesson = useLessonMeasurement(mode); // measurement-only
   const modal = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const touch = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -50,6 +52,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
   function jump(to: number) {
     blockedUntil.current = 0;
     touch.current = null;
+    lesson.jump(to === start); // measurement-only
     setPosition(to);
     setHint(false);
     setRules(false);
@@ -65,6 +68,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     }
     // The arrow buttons unmount on exit. Keep keyboard input in the lesson.
     if (position === arrow) heading.current?.focus({ preventScroll: true });
+    lesson.move(next === goal); // measurement-only
     jump(next);
     blockedUntil.current = performance.now() + 225;
     if (position === arrow && next === 57) setMessage('You went backwards! Slide left to get back on the arrow.');
@@ -74,6 +78,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     if (rules || action === 'reset') return jump(start);
     if (action === 'return') return jump(arrow);
     if (action === 'hint') {
+      lesson.hint(); // measurement-only
       setHint(true);
       setMessage('The star is above you. Swipe up, even though the arrow points left.');
       return;

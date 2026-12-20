@@ -9,6 +9,7 @@ import OverlayShell from '@/components/OverlayShell';
 import AccountView from '@/components/AccountView';
 import LeaderboardView from '@/components/LeaderboardView';
 import HallOfFameView from '@/components/HallOfFameView';
+import { useGameMeasurement } from '@/lib/measurement/useGameMeasurement';
 import { onGameEvent, emitGameEvent, TILE_SIZE, getNewYorkDateString, type Direction, type PuzzleData } from '@/game';
 import type { GameControls } from '@/game/PhaserGame';
 import { api } from '@/lib/api';
@@ -69,6 +70,8 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   const [gameFrameSizePx, setGameFrameSizePx] = useState<{ width: number; height: number } | null>(null);
 
   const safeDate = useMemo(() => (isValidNyDateString(date) ? date : null), [date]);
+  useGameMeasurement({ date: safeDate ?? getNewYorkDateString(), mode: 'trail', scope: 'archive' },
+    !!puzzle && isGameReady, showHelp);
   const expectedPath = safeDate ? `/play/${safeDate}` : null;
   const isRouteOverlayOpen = expectedPath != null && pathname !== expectedPath;
   const isModalOpen = showHelp || showStats || showShareCard || showMenu || showLeaderboard || showHallOfFame || showAccount;
@@ -597,6 +600,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
 
         {showShareCard && trailResult && (
           <ShareCard
+            measurement={{ date: safeDate ?? getNewYorkDateString(), mode: 'trail', scope: 'archive' }}
             puzzleNumber={puzzleNumber}
             puzzleLabel={puzzleLabel}
             archiveDateLabel={archiveDateLabel}

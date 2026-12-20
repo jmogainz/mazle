@@ -28,7 +28,8 @@ const helpSources = [
   'src/components/helpContent.ts',
 ];
 
-const HELP_MENU_HASH = hashString(helpSources.map(readFileSafe).join('\n'));
+// Instrumentation must not reopen an unchanged tutorial for returning players.
+const HELP_MENU_HASH = hashString(helpSources.map(readFileSafe).join('\n').replace(/^.*\/\/ measurement-only\r?\n/gm, ''));
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

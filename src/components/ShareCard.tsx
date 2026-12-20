@@ -4,6 +4,8 @@ import { useState } from 'react';
 import ResultCharacter from './ResultCharacter';
 import { GameMode, MapType } from '@/game/types';
 import { formatTime } from '@/utils/storage';
+import { track } from '@/lib/measurement/client';
+import type { Context } from '@/lib/measurement/events';
 import { api } from '@/lib/api';
 import { DEFAULT_LIVES } from '@/constants/game';
 import styles from './ShareCard.module.css';
@@ -20,6 +22,7 @@ interface ShareCardProps {
   puzzleLabel?: string;
   archiveDateLabel?: string;
   shareUrl?: string;
+  measurement: Context;
   analyticsDate?: string; // NY date for daily analytics (omit for non-daily shares)
   timeMs: number;
   optimalMoves: number;
@@ -130,6 +133,7 @@ export default function ShareCard({
   puzzleLabel,
   archiveDateLabel,
   shareUrl,
+  measurement,
   analyticsDate,
   timeMs,
   optimalMoves,
@@ -359,6 +363,7 @@ export default function ShareCard({
   };
 
   const handleShare = async () => {
+    track('share_requested', measurement);
     // Only use native share on mobile - desktop share sheets are limited to Apple apps
     const isMobileDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
@@ -372,6 +377,7 @@ export default function ShareCard({
           title: shareTitle,
           text: shareText,
         });
+        track('share', measurement, { kind: 'native' });
         if (analyticsDate) {
           api.analyticsShare({ date: analyticsDate, kind: 'native', mode: isTrail ? 'trail' : 'classic' }).catch(() => null);
         }
@@ -389,6 +395,7 @@ export default function ShareCard({
     // Fall back to clipboard copy (for desktop or if native share fails)
     const success = await handleCopy();
     if (success) {
+      track('share', measurement, { kind: 'copy' });
       if (analyticsDate) {
         api.analyticsShare({ date: analyticsDate, kind: 'copy', mode: isTrail ? 'trail' : 'classic' }).catch(() => null);
       }

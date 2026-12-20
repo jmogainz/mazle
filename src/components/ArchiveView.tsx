@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
+import { track } from '@/lib/measurement/client';
 import { api } from '@/lib/api';
 import { cachedApi, fetchMeFresh, readCachedMe, readCachedArchiveDays, getCachedArchiveDays } from '@/lib/api/cached';
 import { LAUNCH_DATE_NY, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
@@ -303,8 +304,15 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
     [],
   );
 
+  const measured = useRef(false);
+  useEffect(() => {
+    if (!measured.current) track('archive_open', { mode, date: todayNy, scope: 'archive' });
+    measured.current = true;
+  }, [todayNy, mode]);
+
   const onDayClick = useCallback(
     (date: string) => {
+      track('archive_select', { date, mode, scope: 'archive' });
       if (date === todayNy) {
         onClose?.();
         router.push('/');
@@ -328,7 +336,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
       }
       router.push(href);
     },
-    [entitled, onClose, openPaywallForDate, presentation, router, todayNy],
+    [entitled, mode, onClose, openPaywallForDate, presentation, router, todayNy],
   );
 
   const setViewModeAndPersist = useCallback((next: 'calendar' | 'list') => {

@@ -87,6 +87,9 @@ import {
   toTrailResult,
   clearTrailInProgressState,
 } from '@/utils/storage';
+import { useGameMeasurement, useOpenMeasurement } from '@/lib/measurement/useGameMeasurement';
+import type { Context } from '@/lib/measurement/events';
+import { track } from '@/lib/measurement/client';
 import { useAdConsent } from '@/utils/consent';
 import { buildMazeMaskDataUrl } from '@/utils/mazeMask';
 import type { PlayerStats, DailyStats, GameState, Direction, Position, HintMode, GameMode, TrailResult } from '@/game/types';
@@ -699,7 +702,15 @@ export default function Home() {
     }
   }, [showStats, refreshStatsData]);
 
-  // Reset first-move analytics when the active puzzle or internal mode changes.
+  const measurementScope = isScoredDaily ? 'daily' : puzzleMode === 'recent' ? 'archive' : 'practice';
+  const measurement = useMemo<Context>(() => ({
+    date: recentDate && measurementScope === 'archive' ? recentDate : todayNy, mode: playMode, scope: measurementScope,
+  }), [measurementScope, playMode, recentDate, todayNy]);
+  useGameMeasurement(measurement, !!puzzle && isGameReady, showHelp, showRecentPuzzles, isIdentityChecked);
+  useOpenMeasurement('stats_open', showStats, measurement);
+  useOpenMeasurement('leaderboard_open', showLeaderboard, measurement);
+
+  // Keep the legacy daily summary independent of the new event funnel.
   useEffect(() => {
     analyticsStartSentRef.current = false;
   }, [activeSeed, playMode]);
@@ -3050,12 +3061,13 @@ export default function Home() {
   }, [isGameReady, isIdentityChecked]);
 
   const handleViewResult = useCallback(() => {
+    track('result_open', measurement);
     setShowInlineResult(true);
     setIsPlaying(false);
     setShowShareCard(false);
     deadFiguresShownRef.current = false;
     showDefaultResultView();
-  }, [showDefaultResultView]);
+  }, [showDefaultResultView, measurement]);
 
   const handleShowShareCard = useCallback(() => {
     setIsPlaying(false);
@@ -3598,6 +3610,7 @@ export default function Home() {
             puzzleLabel={puzzleLabel ?? undefined}
             shareUrl={buildShareUrl(activeSeed)}
             analyticsDate={isUnscoredMode ? undefined : todayNy}
+            measurement={measurement}
             mode="trail"
             trailResult={activeTrailResult}
             timeMs={activeTrailResult.activeTimeMs}
@@ -3627,6 +3640,7 @@ export default function Home() {
             puzzleLabel={puzzleLabel ?? undefined}
             shareUrl={buildShareUrl(activeSeed)}
             analyticsDate={isUnscoredMode ? undefined : todayNy}
+            measurement={measurement}
             mode="classic"
             timeMs={gameResult.timeMs}
             optimalMoves={puzzle.optimalMoves}
@@ -3657,7 +3671,10 @@ export default function Home() {
             stats={stats}
             accountHistory={accountMe?.mode === 'user' ? (statsAccountHistory ?? []) : null}
             onClose={() => setShowRecentPuzzles(false)}
-            onPlay={loadRecentPuzzle}
+            onPlay={(date) => {
+              track('archive_select', { date, mode: playMode, scope: 'archive' });
+              return loadRecentPuzzle(date);
+            }}
             onShare={(result) => {
               setRecentShareResult(result);
               // Don't close modal - ShareCard will appear on top
@@ -3671,6 +3688,7 @@ export default function Home() {
             {recentShareResult.mode === 'trail' ? (
               <ShareCard
                 mode="trail"
+                measurement={{ date: recentShareResult.date ?? todayNy, scope: 'archive', mode: recentShareResult.mode ?? 'classic' }}
                 puzzleNumber={recentShareResult.puzzleNumber}
                 shareUrl={buildShareUrl(recentShareResult.seed ?? recentShareResult.date ?? '')}
                 trailResult={{
@@ -3685,6 +3703,7 @@ export default function Home() {
               />
             ) : (
               <ShareCard
+                measurement={{ date: recentShareResult.date ?? todayNy, scope: 'archive', mode: recentShareResult.mode ?? 'classic' }}
                 puzzleNumber={recentShareResult.puzzleNumber}
                 shareUrl={buildShareUrl(recentShareResult.seed ?? recentShareResult.date ?? '')}
                 timeMs={recentShareResult.timeMs}

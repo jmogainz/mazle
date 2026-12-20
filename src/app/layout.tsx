@@ -1,3 +1,4 @@
+import Measurement from '@/components/Measurement';
 import type { Metadata, Viewport } from 'next';
 import { Analytics } from '@vercel/analytics/next';
 import { Roboto } from 'next/font/google';
@@ -167,6 +168,7 @@ export default function RootLayout({
           }}
         />
         <ThemeApplier />
+        <Measurement />
         <Script
           id="adsense"
           strategy="beforeInteractive"

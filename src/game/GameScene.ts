@@ -709,6 +709,9 @@ export class GameScene extends Phaser.Scene {
       }
       emitGameEvent('stateUpdate', { ...this.gameState });
       emitGameEvent('lifeLost', {
+        attempt: this.gameState.attempts.length,
+        moves: this.gameState.attempts[this.gameState.attempts.length - 1].moveCount,
+        tiles: this.hintTileContainers.length,
         lives: this.gameState.lives,
         penaltyMs: PENALTY_MS,
         finalPos: finalPos,
@@ -732,6 +735,9 @@ export class GameScene extends Phaser.Scene {
 
     emitGameEvent('stateUpdate', { ...this.gameState });
     emitGameEvent('lifeLost', {
+      attempt: this.gameState.attempts.length,
+      moves: this.gameState.attempts[this.gameState.attempts.length - 1].moveCount,
+      tiles: this.hintTileContainers.length,
       lives: this.gameState.lives,
       penaltyMs: PENALTY_MS,
       finalPos: finalPos,
@@ -1278,6 +1284,12 @@ export class GameScene extends Phaser.Scene {
     this.isAnimating = true;
     this.gameState.moveCount++; // Total stats
     this.gameState.currentAttemptMoves++; // Life stats
+    if (this.gameState.currentAttemptMoves === 1) {
+      emitGameEvent('attemptFirstMove', {
+        attempt: this.gameState.attempts.length + 1,
+        timeMs: Math.max(0, Date.now() - this.gameState.startTime),
+      });
+    }
     this.gameState.playerPos = newPos;
     this.gameState.moveHistory.push({ ...newPos });
 
@@ -1553,6 +1565,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.isPlaying && !this.gameState.isComplete) {
       this.isPlaying = true;
       this.gameState.startTime = Date.now();
+      emitGameEvent('runStarted', {});
       emitGameEvent('stateUpdate', { ...this.gameState });
     }
   }

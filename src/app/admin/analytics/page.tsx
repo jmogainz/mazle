@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import Funnel from './Funnel';
+import type { FunnelReport } from '@/lib/measurement/report';
+import { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import { formatTime } from '@/utils/storage';
 import styles from './analytics.module.css';
 
@@ -27,6 +29,7 @@ type DailyRow = {
 
 type AdminAnalyticsOk = {
   ok: true;
+  funnel: FunnelReport | null;
   daily: DailyRow[];
   totals: {
     range: {
@@ -222,6 +225,7 @@ function Sparkline({
 }
 
 export default function AdminAnalyticsPage() {
+  const filters = useRef<HTMLFormElement>(null);
   const [data, setData] = useState<AdminAnalyticsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -233,6 +237,9 @@ export default function AdminAnalyticsPage() {
 
   const fetchAnalytics = useCallback(async (params: { start?: string; end?: string; days?: number }) => {
     const sp = new URLSearchParams();
+    if (filters.current) new FormData(filters.current).forEach((value, key) => {
+      if (String(value).trim()) sp.set(key, String(value).trim());
+    });
     if (params.start) sp.set('start', params.start);
     if (params.end) sp.set('end', params.end);
     if (params.days) sp.set('days', String(params.days));
@@ -376,6 +383,23 @@ export default function AdminAnalyticsPage() {
           {loading && <div className={styles.loading}>Refreshing…</div>}
           {!data && !error && <div className={styles.loading}>Loading…</div>}
 
+          <section className={styles.panel + ' ' + styles.funnel}>
+            <h2>Daily ad funnel</h2>
+            <form ref={filters} className={styles.rangeRow} onSubmit={e => { e.preventDefault(); onApplyCustom(); }}>
+              {['source', 'campaign', 'utm_content'].map(name => <input key={name} className={styles.dateInput}
+                name={name} aria-label={name} maxLength={120} placeholder={name === 'utm_content' ? 'Creative' : name === 'source' ? 'Source' : 'Campaign'} />)}
+              <select name="mode" aria-label="Mode" className={styles.metricSelect}>
+                <option value="">Both modes</option><option value="classic">Classic</option><option value="trail">Trail</option>
+              </select>
+              <label>Puzzle <input name="puzzle" type="date" className={styles.dateInput} /></label>
+              <button type="submit" className={styles.applyButton} disabled={loading || !canApplyCustom}>Filter funnel</button>
+              <button type="button" className={styles.pill} disabled={loading} onClick={() => { filters.current?.reset(); onApplyCustom(); }}>Clear</button>
+            </form>
+            {ok && ((data as AdminAnalyticsOk).funnel
+              ? <Funnel data={(data as AdminAnalyticsOk).funnel!} />
+              : <p>Event reporting unavailable. Check the analytics migration and database.</p>)}
+          </section>
+          {headline && <div className={styles.panelTitle}>Daily summary · all sources and modes, including legacy plays</div>}
           {headline && (
             <div className={styles.cards}>
               <div className={styles.card}>

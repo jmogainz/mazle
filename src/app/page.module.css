@@ -944,6 +944,32 @@
   transition: filter 0.2s ease-out;
 }
 
+/* Life flash overlay */
+.lifeFlash {
+  position: absolute;
+  top: var(--board-inset-top);
+  right: var(--board-inset-x);
+  bottom: var(--board-inset-bottom);
+  left: var(--board-inset-x);
+  background: #ef476f;
+  pointer-events: none;
+  z-index: 15;
+  animation: flashFade 0.5s ease-in-out 3;
+  border-radius: var(--board-radius);
+  overflow: hidden;
+}
+
+@keyframes flashFade {
+
+  0%,
+  100% {
+    opacity: 0;
+  }
+
+  50% {
+    opacity: 0.3;
+  }
+}
 
 /* Start/Result overlay - sits above blur */
 .startOverlay {

@@ -415,6 +415,7 @@ export default function Home() {
   const [hintsEnabled, setHintsEnabled] = useState(true);
   const [hintMode, setHintMode] = useState<HintMode>(DEFAULT_HINT_MODE);
   const [devMaxLives, setDevMaxLives] = useState(DEFAULT_LIVES);
+  const [lifeFlash, setLifeFlash] = useState(false);
   const [nextPuzzleCountdown, setNextPuzzleCountdown] = useState(() => getTimeUntilMidnightET());
   const [hasPendingRestore, setHasPendingRestore] = useState(false);
   const [initialStats, setInitialStats] = useState<{
@@ -446,6 +447,7 @@ export default function Home() {
   const adBottomRef = useRef<HTMLDivElement | null>(null);
   const adsReadyTimeoutRef = useRef<number | null>(null);
   const adTimeoutsRef = useRef<{ top?: number; bottom?: number }>({});
+  const lifeFlashTimerRef = useRef<number | null>(null);
   const solutionRevealKeyRef = useRef('');
   const deadFiguresShownRef = useRef(false);
   const pendingFailedCompletionRef = useRef<{ result: { moveCount: number; timeMs: number; optimalMoves: number; failed?: boolean; attempts?: any[] } } | null>(null);
@@ -1941,6 +1943,17 @@ export default function Home() {
       if (lives === 0) {
         penaltySettledRef.current = false;
       }
+      // Let GameScene handle the final life flash to avoid double-flashing.
+      if (lives > 0) {
+        if (lifeFlashTimerRef.current !== null) {
+          window.clearTimeout(lifeFlashTimerRef.current);
+        }
+        setLifeFlash(true);
+        lifeFlashTimerRef.current = window.setTimeout(() => {
+          setLifeFlash(false);
+          lifeFlashTimerRef.current = null;
+        }, 500);
+      }
     });
 
     // Save in-progress state on each state update (for resume after refresh)
@@ -2162,6 +2175,10 @@ export default function Home() {
 
   useEffect(() => {
     return () => {
+      if (lifeFlashTimerRef.current !== null) {
+        window.clearTimeout(lifeFlashTimerRef.current);
+        lifeFlashTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -2286,6 +2303,11 @@ export default function Home() {
   }, [reviewAttemptIndex]);
 
   const handleRestart = useCallback(() => {
+    if (lifeFlashTimerRef.current !== null) {
+      window.clearTimeout(lifeFlashTimerRef.current);
+      lifeFlashTimerRef.current = null;
+    }
+    setLifeFlash(false);
     setIsPlaying(false);
     gameControlsRef.current?.restart();
     resetSolutionFlowState();
@@ -2341,6 +2363,11 @@ export default function Home() {
     setShowInlineResult(false);
     setTrailRunResult(null);
     setReviewAttemptIndex(null);
+    if (lifeFlashTimerRef.current !== null) {
+      window.clearTimeout(lifeFlashTimerRef.current);
+      lifeFlashTimerRef.current = null;
+    }
+    setLifeFlash(false);
     resetSolutionFlowState();
     setSolutionShown(false);
     setShowReplayButton(false);
@@ -3272,6 +3299,7 @@ export default function Home() {
                 {/* Game overlays - only shown when game is ready and loader is hidden */}
                 {puzzle && isGameReady && isIdentityChecked && (
                   <>
+                    {lifeFlash && <div className={styles.lifeFlash} />}
                     {!isPlaying && !showInlineResult && !showShareCard && (
                       <div
                         className={`${styles.startOverlay} ${showMenu ? styles.blurred : ''}`}

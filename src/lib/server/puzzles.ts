@@ -102,3 +102,29 @@ export async function getExpectedParForDate(date: string): Promise<number | null
 
   return null;
 }
+// Keep past boards stable even after the generator changes.
+export async function getStoredPuzzle(date: string): Promise<PuzzleData | null> {
+  const cached = await getPuzzleFromKv(date).catch(() => null);
+  if (cached) return cached;
+  const result = await getDbPool().query<{ puzzle_blob: PuzzleData }>(
+    'select puzzle_blob from daily_puzzles where date=$1::date', [date]
+  );
+  return result.rows[0]?.puzzle_blob ?? null;
+}
+
+export async function storedArchiveDates(dates: string[]): Promise<Set<string>> {
+  if (!dates.length) return new Set();
+  const result = await getDbPool().query<{ day: string }>(
+    "select to_char(date,'YYYY-MM-DD') as day from daily_puzzles where date = any($1::date[])", [dates]
+  );
+  const available = new Set(result.rows.map(row => row.day));
+  const missing = dates.filter(date => !available.has(date));
+  const redis = getKvRedis();
+  if (redis && missing.length) {
+    const pipeline = redis.pipeline();
+    for (const date of missing) pipeline.exists('puzzle:' + date);
+    const exists = await pipeline.exec<number[]>();
+    missing.forEach((date, index) => { if (exists[index]) available.add(date); });
+  }
+  return available;
+}

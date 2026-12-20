@@ -1,5 +1,6 @@
-import { notFound } from 'next/navigation';
+import ArchivePlayClient from './play-client';
 
-export default function PlayArchiveDatePage() {
-  notFound();
+export default async function PlayArchiveDatePage({ params }: { params: Promise<{ date: string }> }) {
+  const { date } = await params;
+  return <ArchivePlayClient date={date} />;
 }

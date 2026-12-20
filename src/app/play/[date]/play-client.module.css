@@ -1,47 +1,36 @@
 .topRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0 0.5rem;
-}
-
-.topRowLeft {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.topRowRight {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  width: min(100%, 480px);
+  padding: 0 clamp(0px, 2vw, 12px);
 }
 
 .backButton {
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  padding: 0.55rem 0.8rem;
-  font-weight: 900;
-  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 4px;
+  padding: 0 8px;
+  background: transparent;
+  border: none;
+  border-radius: 12px;
   color: var(--color-text);
+  font: 800 0.9rem var(--font-main);
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
-.backButton:active {
-  transform: scale(0.99);
+.backButton:first-child { justify-self: start; }
+.backButton:last-child { justify-self: end; min-width: 44px; }
+
+@media (hover: hover) {
+  .backButton:hover { background: rgba(var(--color-text-rgb), 0.05); }
 }
 
-.modeChip {
-  border-radius: 999px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-secondary);
-  font-weight: 900;
-  font-size: 0.75rem;
-  padding: 0.25rem 0.55rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+@media (prefers-reduced-motion: no-preference) {
+  .backButton { transition: transform 120ms ease-out, opacity 120ms ease-out; }
+  .backButton:active { transform: translateY(1px); opacity: .7; }
 }
 
 .puzzleNumberBlock {
@@ -53,7 +42,7 @@
 
 .puzzleDateText {
   font-size: 0.85rem;
-  color: var(--color-secondary);
+  color: color-mix(in srgb, var(--color-text) 75%, var(--color-background));
   font-weight: 800;
 }
 

@@ -1,20 +1,16 @@
+import { archiveLocked, isArchiveDate } from '@/lib/archive';
 import { NextRequest, NextResponse } from 'next/server';
 import { LAUNCH_DATE_NY, getNewYorkDateString, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
-import { resolveMeIdentity } from '@/lib/server/identity';
+import { getSessionUserId, getEntitlementsForUser } from '@/lib/server/identity';
 import { jsonError } from '@/lib/server/responses';
-import { setGuestIdCookie } from '@/lib/server/cookies';
-import { generatePuzzleFromBackend, getPuzzleFromKv, persistPuzzle } from '@/lib/server/puzzles';
+import { getStoredPuzzle } from '@/lib/server/puzzles';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-function isValidNyDateString(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
-}
-
 export async function GET(request: NextRequest, context: { params: Promise<{ date: string }> }) {
   const { date } = await context.params;
-  if (!isValidNyDateString(date)) {
+  if (!isArchiveDate(date)) {
     return jsonError(400, 'INVALID_DATE', 'Invalid date.');
   }
 
@@ -28,41 +24,21 @@ export async function GET(request: NextRequest, context: { params: Promise<{ dat
   }
 
   try {
-    const me = await resolveMeIdentity(request);
+    const userId = await getSessionUserId(request);
+    const entitled = userId ? (await getEntitlementsForUser(userId)).archiveAccess : false;
 
-    const isPast = date < today;
-    if (isPast && !me.entitlements.archiveAccess) {
-      const res = jsonError(403, 'ENTITLEMENT_REQUIRED', 'Archive access required.');
-      if (me.setGuestCookie) {
-        setGuestIdCookie(res, me.guestId);
-      }
-      return res;
+    if (archiveLocked(date, today, entitled)) {
+      return jsonError(403, 'ENTITLEMENT_REQUIRED', 'Archive access required.');
     }
 
     const seed = date;
     const puzzleNumber = getPuzzleNumberFromNyDateString(date);
 
-    let puzzle = await getPuzzleFromKv(date);
-    if (!puzzle) {
-      puzzle = await generatePuzzleFromBackend(seed);
-      await persistPuzzle(date, seed, puzzle);
-    }
+    const puzzle = await getStoredPuzzle(date);
+    if (!puzzle) return jsonError(404, 'PUZZLE_MISSING', 'This puzzle is not available.');
 
-    const res = NextResponse.json(
-      {
-        date,
-        puzzleNumber,
-        seed,
-        puzzle,
-      },
-      { headers: { 'Cache-Control': 'no-store' } }
-    );
-    if (me.setGuestCookie) {
-      setGuestIdCookie(res, me.guestId);
-    }
-    return res;
-  } catch (err) {
-    console.error('[archive/date] failed', err);
+    return NextResponse.json({ date, puzzleNumber, seed, puzzle }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
     return jsonError(500, 'ARCHIVE_PUZZLE_FAILED', 'Failed to load puzzle.');
   }
 }

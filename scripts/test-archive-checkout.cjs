@@ -1,0 +1,62 @@
+// Run against an isolated local app + disposable PostgreSQL only. Uses Stripe test mode.
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {encode} = require('next-auth/jwt');
+const {Client} = require('pg');
+const env = process.env;
+const origin = env.NEXTAUTH_URL;
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && new URL(env.DB_URL).hostname === '127.0.0.1');
+assert(env.STRIPE_SECRET_KEY?.startsWith('sk_test_') && env.MAZLE_DISPOSABLE_DB === '1');
+const stripe = require('stripe')(env.STRIPE_SECRET_KEY);
+const db = new Client({connectionString:env.DB_URL});
+const id = randomUUID();
+const date = '2025-12-06';
+const post = (path, headers, body) => fetch(origin + path, {method:'POST',headers,body:JSON.stringify(body)});
+async function run(){
+ await db.connect();
+ await db.query('insert into users(id) values ($1)', [id]);
+ await db.query("insert into daily_puzzles(date,seed,puzzle_blob) values ($1::date,$2,'{}') on conflict do nothing",[date,date]);
+ const token=await encode({secret:env.AUTH_SECRET,token:{userId:id}});
+ const headers={authorization:'Bearer '+token,origin,'content-type':'application/json'};
+ const offer=await (await fetch(origin+'/api/stripe/archive-offer')).json();
+ assert.equal(offer.plans?.length,1);
+ const [{priceId,formattedPrice,purchaseType}]=offer.plans;
+ assert.equal(formattedPrice,'$5');assert.equal(purchaseType,'one_time');
+ const checkout=(data,opts=headers)=>post('/api/stripe/checkout',opts,data);
+ const puzzle=()=>fetch(origin+'/api/archive/'+date,{headers});
+ assert.equal((await puzzle()).status,403);
+ assert.equal((await checkout({priceId,date},{})).status,401);
+ assert.equal((await checkout({priceId:'price_wrong',date})).status,400);
+ assert.equal((await checkout({priceId,date:'2026-02-30'})).status,400);
+ assert.equal((await checkout({priceId,date},{...headers,origin:'https://example.org'})).status,403);
+ const response=await checkout({priceId,date});
+ assert.equal(response.status,200);
+ const {url}=await response.json();
+ const sessionId=new URL(url).pathname.split('/').at(-1);
+ assert(sessionId.startsWith('cs_test_'));
+ const session=await stripe.checkout.sessions.retrieve(sessionId);
+ assert.equal(session.amount_total,500);assert.equal(session.mode,'payment');
+ assert.equal(session.metadata.user_id,id);assert.equal(session.currency,'usd');
+ assert.equal(session.success_url,origin+'/archive?checkout=success&d='+date);
+ await stripe.checkout.sessions.expire(sessionId);
+ console.log('PASS authenticated Stripe test Checkout, $5 USD once, no charge, expired session');
+ const send=(event,secret=env.STRIPE_WEBHOOK_SECRET)=>post('/api/stripe/webhook',{'stripe-signature':stripe.webhooks.generateTestHeaderString({payload:JSON.stringify(event),secret})},event);
+ const event=(patch={},type='checkout.session.completed')=>({id:'evt_'+randomUUID(),type,data:{object:{...session, status:'complete', payment_status:'paid',...patch}}});
+ assert.equal((await send(event(),'bad')).status,400);
+ for(const patch of [{status:'open'},{payment_status:'unpaid'},{amount_total:999},{currency:'eur'},{metadata:{...session.metadata,price_id:'other'}}]){
+   assert.equal((await send(event(patch))).status,200);assert.equal((await puzzle()).status,403);
+ }
+ const broken=event({metadata:{...session.metadata,user_id:randomUUID()}});
+ assert.equal((await send(broken)).status,500);
+ assert.equal((await db.query('select id from stripe_events where id=$1',[broken.id])).rowCount,0);
+ const paid=event({},'checkout.session.async_payment_succeeded');
+ assert.equal((await send(paid)).status,200);
+ assert.equal((await (await send(paid)).json()).duplicate,true);
+ assert.equal((await send(event())).status,200);
+ assert.equal((await puzzle()).status,200);
+ assert.equal((await (await checkout({priceId,date})).json()).alreadyOwned,true);
+ assert.equal((await db.query('select id from purchases where user_id=$1',[id])).rowCount,1);
+ assert.equal((await db.query('select key from entitlements where user_id=$1 and expires_at is null',[id])).rowCount,2);
+ console.log('PASS signed synthetic events, delayed payment, rollback, duplicate delivery, archive unlock, repeat purchase guard');
+}
+run().catch(e=>{console.error(e.name,e.code,e.stack?.split('\n').filter(l=>l.includes('test-archive-checkout.cjs')).at(0));process.exitCode=1}).finally(()=>db.end());

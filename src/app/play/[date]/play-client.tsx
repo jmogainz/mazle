@@ -366,8 +366,8 @@ export default function ArchivePlayClient({ date }: { date: string }) {
   }, [router]);
 
   const onBackToArchive = useCallback(() => {
-    router.push('/archive');
-  }, [router]);
+    router.push(safeDate ? `/archive?d=${safeDate}` : '/archive');
+  }, [router, safeDate]);
 
   const onUnlockArchive = useCallback(() => {
     if (!safeDate) return;
@@ -378,6 +378,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
     return (
       <main className={`${baseStyles.main} bg-pattern`} style={{ justifyContent: 'flex-start' }}>
         <Header
+          showThemeToggle={false}
           streak={accountMe?.mode === 'user' && accountMe.stats ? accountMe.stats.playedStreak : (stats.currentStreak || 0)}
           onHelpClick={() => setShowHelp(true)}
           onMenuClick={() => setShowMenu(true)}
@@ -425,12 +426,14 @@ export default function ArchivePlayClient({ date }: { date: string }) {
     );
   }
 
+  const archiveDateLabel = new Date(safeDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const puzzleLabel = `#${puzzleNumber} · ${safeDate} (Archive)`;
 
   return (
     <ErrorBoundary>
       <main className={`${baseStyles.main} bg-pattern`}>
         <Header
+          showThemeToggle={false}
           streak={accountMe?.mode === 'user' && accountMe.stats ? accountMe.stats.playedStreak : (stats.currentStreak || 0)}
           onHelpClick={() => setShowHelp(true)}
           onMenuClick={() => setShowMenu(true)}
@@ -438,27 +441,27 @@ export default function ArchivePlayClient({ date }: { date: string }) {
         />
 
         <div className={baseStyles.gameWrapper}>
-          <div className={styles.topRow}>
-            <div className={styles.topRowLeft}>
-              <button type="button" className={styles.backButton} onClick={onBackToArchive}>
-                ← Archive
-              </button>
-              <button type="button" className={styles.backButton} onClick={onBackToToday}>
-                Today
-              </button>
-            </div>
-            <div className={styles.topRowRight}>
-              <button type="button" className={styles.backButton} onClick={() => setShowHallOfFame(true)}>
-                Podium
-              </button>
-            </div>
-          </div>
+          <nav className={styles.topRow} aria-label="Archive navigation">
+            <button type="button" className={styles.backButton} onClick={onBackToArchive}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m15 5-7 7 7 7" />
+              </svg>
+              Archive
+            </button>
+            <button type="button" className={styles.backButton} onClick={onBackToToday}>Today</button>
+            <button aria-label="Podium" title="Podium" type="button" className={styles.backButton} onClick={() => setShowHallOfFame(true)}>
+              <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 4h12v5a6 6 0 0 1-12 0zM6 6H2q0 6 5 6m11-6h4q0 6-5 6m-5 3v5m-4 1h8" />
+              </svg>
+            </button>
+          </nav>
 
           <div className={baseStyles.puzzleNumberBanner}>
             <div className={styles.puzzleNumberBlock}>
-              <span className={styles.modeChip}>Archive</span>
               <span className={baseStyles.puzzleNumberText}>Mazle #{puzzleNumber}</span>
-              <span className={styles.puzzleDateText}>{safeDate}</span>
+              <time className={styles.puzzleDateText} dateTime={safeDate}>
+                {archiveDateLabel}
+              </time>
             </div>
           </div>
 
@@ -596,6 +599,7 @@ export default function ArchivePlayClient({ date }: { date: string }) {
           <ShareCard
             puzzleNumber={puzzleNumber}
             puzzleLabel={puzzleLabel}
+            archiveDateLabel={archiveDateLabel}
             mode="trail"
             trailResult={trailResult}
             timeMs={trailResult.activeTimeMs}

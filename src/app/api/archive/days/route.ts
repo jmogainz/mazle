@@ -1,56 +1,46 @@
+import { storedArchiveDates } from '@/lib/server/puzzles';
+import { archiveLocked, isArchiveDate } from '@/lib/archive';
 import { NextResponse } from 'next/server';
 import { addDays } from '@/lib/date';
 import { LAUNCH_DATE_NY, getNewYorkDateString } from '@/game/puzzleGenerator';
-import { resolveMeIdentity } from '@/lib/server/identity';
+import { getSessionUserId, getEntitlementsForUser } from '@/lib/server/identity';
 import { jsonError } from '@/lib/server/responses';
-import { setGuestIdCookie } from '@/lib/server/cookies';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-
-function isValidNyDateString(value: string | null): value is string {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
-}
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const from = url.searchParams.get('from');
   const to = url.searchParams.get('to');
 
-  if (!isValidNyDateString(from) || !isValidNyDateString(to)) {
+  if (!isArchiveDate(from) || !isArchiveDate(to) || from > to) {
     return jsonError(400, 'INVALID_RANGE', 'from/to must be YYYY-MM-DD.');
   }
 
   try {
-    const me = await resolveMeIdentity(request);
-    const entitled = me.entitlements.archiveAccess;
+    const userId = await getSessionUserId(request);
+    const entitled = userId ? (await getEntitlementsForUser(userId)).archiveAccess : false;
     const today = getNewYorkDateString();
 
     const start = from < LAUNCH_DATE_NY ? LAUNCH_DATE_NY : from;
     const end = to;
     const days: Array<{ date: string; locked: boolean }> = [];
 
-    let cursor = start <= end ? start : end;
-    const max = start <= end ? end : start;
-
-    while (cursor <= max) {
-      const locked =
-        cursor > today ? true
-        : cursor === today ? false
-        : !entitled;
+    let cursor = start;
+    while (cursor <= end) {
+      const locked = archiveLocked(cursor, today, entitled);
       days.push({ date: cursor, locked });
       cursor = addDays(cursor, 1);
-      if (days.length > 5000) break;
+      if (days.length > 62) return jsonError(400, 'INVALID_RANGE', 'Choose at most 62 days.');
     }
 
-    const res = NextResponse.json({ entitled, days }, { headers: { 'Cache-Control': 'no-store' } });
-    if (me.setGuestCookie) {
-      setGuestIdCookie(res, me.guestId);
-    }
-    return res;
-  } catch (err) {
-    console.error('[archive/days] failed', err);
-    return jsonError(500, 'ARCHIVE_FAILED', 'Failed to load archive.');
+    const stored = await storedArchiveDates(days.filter(d => d.date < today).map(d => d.date));
+    return NextResponse.json({
+      entitled,
+      days: days.map(day => ({ ...day, available: day.date === today || stored.has(day.date) })),
+    }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return jsonError(503, 'ARCHIVE_FAILED', 'Unable to check saved puzzles.');
   }
 }

@@ -146,3 +146,19 @@
     max-width: 100%;
   }
 }
+
+.page[data-appearance='inset'] { padding: 0; }
+.backdrop[data-appearance='inset'] { background: rgba(19, 26, 24, .45); padding: 8px; }
+[data-appearance='inset'] > .card {
+  border: 0;
+  border-radius: 24px;
+  max-width: 500px;
+  animation: none;
+}
+[data-appearance='inset'] .header { padding: 14px 16px 10px 20px; }
+[data-appearance='inset'] .title { font-size: 1.55rem; text-transform: none; letter-spacing: -.025em; }
+[data-appearance='inset'] .closeButton { width: 44px; height: 44px; color: var(--color-text); }
+[data-appearance='inset'] .content { padding: 10px clamp(10px, 4vw, 20px) 18px; overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) {
+  .backdrop[data-appearance='inset'] { animation: none; }
+}

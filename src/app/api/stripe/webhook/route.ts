@@ -36,7 +36,8 @@ async function grantEntitlements(pool: PoolClient, userId: string, expiresAt: Da
      on conflict (user_id, key)
      do update set
        source = excluded.source,
-       expires_at = excluded.expires_at`,
+       expires_at = excluded.expires_at
+     where entitlements.expires_at is not null`,
     [userId, source, expiresAt]
   );
 }
@@ -127,7 +128,10 @@ export async function POST(request: Request) {
       const configuredLifetimePriceId = stripeLifetimePriceId();
       const configuredMonthlyPriceId = stripeMonthlyPriceId();
       const isArchiveCheckout =
-        (session.mode === 'payment' && !!configuredLifetimePriceId && archivePriceId === configuredLifetimePriceId) ||
+        (session.mode === 'payment' && !!configuredLifetimePriceId && archivePriceId === configuredLifetimePriceId &&
+          session.metadata?.product === 'mazle_archive' && session.metadata.plan === 'lifetime' &&
+          session.status === 'complete' && session.payment_status === 'paid' &&
+          session.currency === 'usd' && session.amount_total === 500) ||
         (session.mode === 'subscription' && !!configuredMonthlyPriceId && archivePriceId === configuredMonthlyPriceId);
       // A Stripe account may emit unrelated Checkout events. Receipt-only is the
       // safe behavior unless the session matches a product configured by Mazle.
@@ -177,7 +181,7 @@ export async function POST(request: Request) {
         const expiresAt = event.type === 'customer.subscription.deleted'
           ? endedAt ?? periodEnd ?? new Date()
           : periodEnd;
-        await grantEntitlements(client, finalUserId, expiresAt, 'stripe_subscription');
+        if (expiresAt) await grantEntitlements(client, finalUserId, expiresAt, 'stripe_subscription');
       }
     }
 

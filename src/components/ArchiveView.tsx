@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { api } from '@/lib/api';
 import { cachedApi, fetchMeFresh, readCachedMe, readCachedArchiveDays, getCachedArchiveDays } from '@/lib/api/cached';
-import { LAUNCH_DATE_NY, getPuzzleNumber, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
+import { LAUNCH_DATE_NY, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
 import type { GameMode } from '@/game/types';
 import { formatTime, getPlayerStats, getStorageScope, setStorageScope } from '@/utils/storage';
 import {
@@ -18,6 +18,7 @@ import {
   shiftMonth,
   weekdayIndexOfDate,
 } from '@/lib/date';
+import { archiveLocked, isArchiveDate } from '@/lib/archive';
 import styles from './ArchiveView.module.css';
 
 type LoadState<T> =
@@ -25,14 +26,18 @@ type LoadState<T> =
   | { status: 'loaded'; data: T }
   | { status: 'error'; message: string };
 
-function formatDateDisplay(dateStr: string): string {
-  const d = new Date(`${dateStr}T12:00:00`);
-  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+function LockIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25">
+      <rect x="5" y="10" width="14" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </svg>
+  );
 }
 
-function isValidNyDateString(value: string | null): value is string {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+function formatDateDisplay(dateStr: string): string {
+  const d = new Date(`${dateStr}T12:00:00`);
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function clampDateToBounds(date: string, min: string, max: string): string {
@@ -66,7 +71,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
   const maxMonthId = useMemo(() => monthIdFromDate(todayNy), [todayNy]);
 
   const requestedDateParam = searchParams.get('d');
-  const requestedDate = isValidNyDateString(requestedDateParam)
+  const requestedDate = isArchiveDate(requestedDateParam)
     ? clampDateToBounds(requestedDateParam, LAUNCH_DATE_NY, todayNy)
     : null;
 
@@ -85,8 +90,8 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
   const [paywallBusy, setPaywallBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [checkoutState, setCheckoutState] = useState<'idle' | 'unlocking' | 'failed'>('idle');
-  const [selectedPlanId, setSelectedPlanId] = useState<'monthly' | 'lifetime' | null>(null);
-  const [signInExpanded, setSignInExpanded] = useState(false);
+  const selectedPlan = offerState.status === 'loaded' ? offerState.data.plans.find(p => p.id === 'lifetime') : null;
+  const [checkoutError, setCheckoutError] = useState(false);
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [localStats, setLocalStats] = useState(() => getPlayerStats(undefined, undefined, mode));
   const [serverHistoryByDate, setServerHistoryByDate] = useState<Map<string, ReturnType<typeof getPlayerStats>['history'][number]>>(new Map());
@@ -103,7 +108,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
     : (cachedMe?.entitlements?.archiveAccess ?? false);
   const isSignedIn = meState.status === 'loaded' ? meState.data.mode === 'user' : false;
 
-  const paywallOpen = searchParams.get('paywall') === '1' && !!requestedDate;
+  const paywallOpen = searchParams.get('paywall') === '1' && !!requestedDate && archiveLocked(requestedDate, todayNy, false);
   const checkoutParam = searchParams.get('checkout');
 
   const refreshMe = useCallback(async (silent = false, force = false) => {
@@ -196,17 +201,12 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
       return;
     }
 
-    // Only show loading if we don't have data yet
-    if (daysState.status !== 'loaded') {
-      setDaysState({ status: 'loading' });
-    }
-
+    let stale = false;
+    setDaysState({ status: 'loading' });
     getCachedArchiveDays(from, to)
-      .then((data) => setDaysState({ status: 'loaded', data }))
-      .catch((err) => {
-        console.warn('[archive] failed to load archive days', err);
-        setDaysState({ status: 'error', message: 'Could not load the archive. Please try again.' });
-      });
+      .then(data => { if (!stale) setDaysState({ status: 'loaded', data }); })
+      .catch(() => { if (!stale) setDaysState({ status: 'error', message: 'Unable to load archive' }); });
+    return () => { stale = true; };
   }, [monthId, yesterdayNy]);
 
   useEffect(() => {
@@ -228,7 +228,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
 
     if (checkoutParam === 'canceled') {
       setToast('Checkout canceled.');
-      router.replace('/archive');
+      window.history.replaceState(null, '', '/archive');
       return;
     }
 
@@ -253,7 +253,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
               return;
             }
             setToast('Archive unlocked.');
-            router.replace('/archive');
+            window.history.replaceState(null, '', '/archive');
             setCheckoutState('idle');
             return;
           }
@@ -271,7 +271,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
     return () => {
       cancelled = true;
     };
-  }, [checkoutParam, onClose, presentation, requestedDate, router]);
+  }, [checkoutParam, onClose, presentation, requestedDate, router, mode]);
 
   useEffect(() => {
     try {
@@ -290,91 +290,28 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
     return () => clearTimeout(id);
   }, [toast]);
 
-
-
-  // Scroll container ref for carousel
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // Months to render in the carousel: prev, current, next
-  const prevMonthId = useMemo(() => (monthId > minMonthId ? shiftMonth(monthId, -1) : null), [monthId, minMonthId]);
-  const nextMonthId = useMemo(() => (monthId < maxMonthId ? shiftMonth(monthId, 1) : null), [monthId, maxMonthId]);
-
-  // Scroll to center panel on mount and when monthId changes
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    // Center panel is always index 1 when prev exists, else index 0
-    const centerIndex = prevMonthId ? 1 : 0;
-    const panelWidth = container.offsetWidth;
-    container.scrollLeft = centerIndex * panelWidth;
-  }, [monthId, prevMonthId]);
-
-  // Handle scroll end to sync monthId with carousel position
-  const handleScroll = useCallback(() => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    const panelWidth = container.offsetWidth;
-    const scrollLeft = container.scrollLeft;
-    const panelIndex = Math.round(scrollLeft / panelWidth);
-
-    // Determine which month is at this index
-    const monthIds = [prevMonthId, monthId, nextMonthId].filter(Boolean) as string[];
-    const visibleMonthId = monthIds[panelIndex];
-    if (visibleMonthId && visibleMonthId !== monthId) {
-      setMonthId(visibleMonthId);
-    }
-  }, [monthId, prevMonthId, nextMonthId]);
-
+  const swipe = useRef<{ x: number; y: number } | null>(null);
   const canPrev = monthId > minMonthId;
   const canNext = monthId < maxMonthId;
-
-  const navPrev = useCallback(() => {
-    const container = scrollContainerRef.current;
-    if (!container || !canPrev) return;
-    const panelWidth = container.offsetWidth;
-    container.scrollTo({ left: container.scrollLeft - panelWidth, behavior: 'smooth' });
-  }, [canPrev]);
-
-  const navNext = useCallback(() => {
-    const container = scrollContainerRef.current;
-    if (!container || !canNext) return;
-    const panelWidth = container.offsetWidth;
-    container.scrollTo({ left: container.scrollLeft + panelWidth, behavior: 'smooth' });
-  }, [canNext]);
-
-  const dayLockByDate = useMemo(() => {
-    if (daysState.status !== 'loaded') return new Map<string, boolean>();
-    return new Map(daysState.data.days.map((d) => [d.date, d.locked]));
-  }, [daysState]);
+  const navPrev = () => { if (canPrev) setMonthId(shiftMonth(monthId, -1)); };
+  const navNext = () => { if (canNext) setMonthId(shiftMonth(monthId, 1)); };
 
   const openPaywallForDate = useCallback(
     (date: string) => {
-      router.push(`/archive?paywall=1&d=${encodeURIComponent(date)}`);
+      window.history.replaceState(null, '', `/archive?paywall=1&d=${encodeURIComponent(date)}`);
     },
-    [router],
+    [],
   );
 
   const onDayClick = useCallback(
     (date: string) => {
-      // If clicking Today, go to main game
       if (date === todayNy) {
-        if (onClose) {
-          onClose();
-          return;
-        }
-        if (presentation === 'overlay') {
-          if (window.history.length > 1) {
-            router.back();
-            return;
-          }
-        }
+        onClose?.();
         router.push('/');
         return;
       }
 
-      // If entitled, default to unlocked; otherwise default to locked
-      const defaultLocked = !entitled;
-      const locked = dayLockByDate.get(date) ?? defaultLocked;
+      const locked = archiveLocked(date, todayNy, entitled);
       if (locked) {
         openPaywallForDate(date);
         return;
@@ -391,7 +328,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
       }
       router.push(href);
     },
-    [dayLockByDate, entitled, onClose, openPaywallForDate, presentation, router, todayNy],
+    [entitled, onClose, openPaywallForDate, presentation, router, todayNy],
   );
 
   const setViewModeAndPersist = useCallback((next: 'calendar' | 'list') => {
@@ -404,8 +341,9 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
   }, []);
 
   const closePaywall = useCallback(() => {
-    router.replace('/archive');
-  }, [router]);
+    setCheckoutError(false);
+    window.history.replaceState(null, '', '/archive');
+  }, []);
 
   const handleSignIn = useCallback((provider: 'google' | 'apple') => {
     const callbackUrl = requestedDate
@@ -417,38 +355,34 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
   const handleCheckout = useCallback(async () => {
     if (!requestedDate) return;
     if (offerState.status !== 'loaded') return;
-
-    const selectedPlan = offerState.data.plans.find((p) => p.id === selectedPlanId) ?? offerState.data.plans[0];
     if (!selectedPlan) {
       setToast('Unable to load plans.');
       return;
     }
 
+    setCheckoutError(false);
     setPaywallBusy(true);
     try {
-      const origin = window.location.origin;
-      const successUrl = `${origin}/archive?checkout=success&d=${encodeURIComponent(requestedDate)}`;
-      const cancelUrl = `${origin}/archive?checkout=canceled&d=${encodeURIComponent(requestedDate)}`;
-      const { url, alreadyOwned } = await api.createCheckout({
-        priceId: selectedPlan.priceId,
-        successUrl,
-        cancelUrl,
-      });
+      const { url, alreadyOwned } = await api.createCheckout({ priceId: selectedPlan.priceId, date: requestedDate });
       if (alreadyOwned) {
         setToast('Archive already unlocked.');
-        await refreshMe();
-        router.replace('/archive');
+        await refreshMe(false, true);
+        window.history.replaceState(null, '', '/archive');
         return;
       }
-      if (url) {
-        window.location.href = url;
-        return;
-      }
-      setToast('Unable to start checkout.');
+      if (!url) throw new Error('Missing Checkout URL');
+      window.location.href = url;
+    } catch {
+      setCheckoutError(true);
     } finally {
       setPaywallBusy(false);
     }
-  }, [offerState, requestedDate, refreshMe, router, selectedPlanId]);
+  }, [offerState, requestedDate, refreshMe, selectedPlan]);
+
+  const available = useMemo(() => new Set(
+    daysState.status === 'loaded' ? daysState.data.days.filter(d => d.available).map(d => d.date) : []
+  ), [daysState]);
+  const firstLocked = [...available].reverse().find(date => archiveLocked(date, todayNy, entitled));
 
   const monthStartDate = monthStart(monthId);
   const leadingBlankDays = weekdayIndexOfDate(monthStartDate);
@@ -461,20 +395,17 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
       cells.push({ kind: 'blank' });
     }
 
-    // If entitled, default to unlocked; otherwise default to locked
-    const defaultLocked = !entitled;
-
     for (let day = 1; day <= count; day++) {
       const date = monthIdToDate(monthId, day);
       const isToday = date === todayNy;
       const inBounds = date >= LAUNCH_DATE_NY && date <= todayNy;
       // Today is never locked
-      const locked = isToday ? false : (inBounds ? (dayLockByDate.get(date) ?? defaultLocked) : true);
+      const locked = inBounds && available.has(date) && archiveLocked(date, todayNy, entitled);
       cells.push({
         kind: 'day',
         date,
         dayNumber: day,
-        disabled: !inBounds || (!isToday && daysState.status !== 'loaded'),
+        disabled: !inBounds || (!isToday && !available.has(date)),
         locked,
       });
     }
@@ -482,7 +413,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
     // Trailing blanks to fill the last row.
     while (cells.length % 7 !== 0) cells.push({ kind: 'blank' });
     return cells;
-  }, [count, dayLockByDate, daysState.status, entitled, leadingBlankDays, monthId, todayNy]);
+  }, [count, available, entitled, leadingBlankDays, monthId, todayNy]);
 
   const monthDaysDesc = useMemo(() => {
     const days: Array<{
@@ -494,77 +425,30 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
       history: ReturnType<typeof getPlayerStats>['history'][number] | null;
     }> = [];
 
-    const defaultLocked = !entitled;
-
     for (let day = count; day >= 1; day -= 1) {
       const date = monthIdToDate(monthId, day);
       if (date < LAUNCH_DATE_NY || date > todayNy) continue;
       const isToday = date === todayNy;
-      const locked = isToday ? false : (dayLockByDate.get(date) ?? defaultLocked);
-      const disabled = !isToday && daysState.status !== 'loaded';
+      const locked = available.has(date) && archiveLocked(date, todayNy, entitled);
+      const disabled = !isToday && !available.has(date);
       const history = localHistoryByDate.get(date) ?? null;
       days.push({ date, dayNumber: day, disabled, locked, isToday, history });
     }
 
     return days;
-  }, [count, dayLockByDate, daysState.status, entitled, localHistoryByDate, monthId, todayNy]);
-
-  const paywallSubtitle = offerState.status === 'loaded'
-    ? 'Unlock the archive and remove ads. Choose monthly or lifetime.'
-    : 'Loading plans…';
-
-  const selectedPlan = offerState.status === 'loaded'
-    ? offerState.data.plans.find((p) => p.id === selectedPlanId) ?? null
-    : null;
-
-  const selectedPuzzleNumber = requestedDate
-    ? getPuzzleNumber(new Date(`${requestedDate}T00:00:00`))
-    : null;
+  }, [count, available, entitled, localHistoryByDate, monthId, todayNy]);
 
   return (
       <div className={styles.container}>
       {toast && <div className={styles.banner}>{toast}</div>}
 
       {/* Unified Header */}
-      <div className={styles.fixedHeader}>
-        {/* Row 1: Month Navigation */}
-        <div className={styles.navRow}>
-          <button
-            type="button"
-            className={styles.navButton}
-            onClick={navPrev}
-            disabled={!canPrev}
-            aria-label="Previous month"
-          >
-            <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19 8H1M1 8L8 1M1 8L8 15" />
-            </svg>
-          </button>
-
-          <div className={styles.monthTitleMain}>{monthLabel(monthId)}</div>
-
-          <button
-            type="button"
-            className={styles.navButton}
-            onClick={navNext}
-            disabled={!canNext}
-            aria-label="Next month"
-          >
-            <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M1 8H19M19 8L12 1M19 8L12 15" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Row 2: Actions */}
+      <div aria-label="Archive controls" role="group">
         <div className={styles.actionRow}>
           <button
             type="button"
             className={styles.todayButton}
-            onClick={() => {
-              onClose?.();
-              router.push('/');
-            }}
+            onClick={() => onDayClick(todayNy)}
           >
             Today
           </button>
@@ -574,6 +458,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
               type="button"
               className={`${styles.viewToggleButton} ${viewMode === 'calendar' ? styles.viewToggleButtonActive : ''}`}
               onClick={() => setViewModeAndPersist('calendar')}
+              aria-pressed={viewMode === 'calendar'}
               aria-label="Calendar view"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -586,6 +471,7 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
               type="button"
               className={`${styles.viewToggleButton} ${viewMode === 'list' ? styles.viewToggleButtonActive : ''}`}
               onClick={() => setViewModeAndPersist('list')}
+              aria-pressed={viewMode === 'list'}
               aria-label="List view"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -595,34 +481,59 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
             </button>
           </div>
         </div>
+        <div className={styles.navRow}>
+          <button
+            type="button"
+            className={styles.navButton}
+            onClick={navPrev}
+            disabled={!canPrev}
+            aria-label="Previous month"
+          >
+            <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13 1L6 8l7 7" />
+            </svg>
+          </button>
+
+          <div className={styles.monthTitleMain} aria-live="polite">{monthLabel(monthId)}</div>
+
+          <button
+            type="button"
+            className={styles.navButton}
+            onClick={navNext}
+            disabled={!canNext}
+            aria-label="Next month"
+          >
+            <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M7 1l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+
       </div>
 
       {/* Carousel container */}
       <div
-        ref={scrollContainerRef}
         className={styles.carousel}
-        onScroll={handleScroll}
+        onTouchStart={event => {
+          const point = event.touches[0];
+          swipe.current = event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+        }}
+        onTouchEnd={event => {
+          const start = swipe.current;
+          swipe.current = null;
+          if (!start) return;
+          const dx = event.changedTouches[0].clientX - start.x;
+          const dy = event.changedTouches[0].clientY - start.y;
+          if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.5)) {
+            if (dx > 0) navPrev();
+            else navNext();
+          }
+        }}
       >
-        {/* Previous month panel */}
-        {prevMonthId && (
-          <div className={styles.monthPanel}>
-            <div className={styles.calendar}>
-              <div className={styles.weekdays}>
-                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-                  <div key={`${prevMonthId}-${i}`} className={styles.weekday}>{d}</div>
-                ))}
-              </div>
-              <div className={styles.grid}>
-                {/* Render cells for prev month - simplified for now */}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Current month panel */}
-        <div className={styles.monthPanel}>
+        <div key={`${monthId}-${viewMode}`} className={styles.monthPanel}>
           {viewMode === 'calendar' ? (
-            <div className={styles.calendar}>
+            <div>
               <div className={styles.weekdays}>
                 {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
                   <div key={`cur-${i}`} className={styles.weekday}>{d}</div>
@@ -639,33 +550,35 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
                       <button
                         type="button"
                         className={styles.dayButton}
+                        data-locked={cell.locked}
+                        aria-current={isToday ? 'date' : undefined}
                         onClick={() => onDayClick(cell.date)}
                         disabled={cell.disabled}
-                        aria-label={cell.locked ? `Locked day ${cell.date}` : `Play ${cell.date}`}
+                        aria-label={cell.disabled ? `Unavailable ${cell.date}` : cell.locked ? `Locked day ${cell.date}` : `Play ${cell.date}`}
                       >
                         {cell.dayNumber}
                       </button>
-                      {cell.locked && cell.date >= LAUNCH_DATE_NY && cell.date <= yesterdayNy && (
-                        <div className={styles.lockedBadge} aria-hidden="true">
-                          <div className={styles.customLock}>
-                            <div className={styles.lockShackle} />
-                            <div className={styles.lockBody} />
-                          </div>
-                        </div>
-                      )}
+                      {cell.locked && <span className={styles.lockedBadge}><LockIcon /></span>}
                     </div>
                   );
                 })}
               </div>
+              <div className={styles.legend}>
+                {monthId === maxMonthId && <span><i className={styles.todaySwatch} />Today</span>}
+                {monthDaysDesc.some(day => !day.isToday && !day.disabled && !day.locked) && (
+                  <span><i />{entitled ? 'Available' : 'Free'}</span>
+                )}
+                {!entitled && firstLocked && <span><LockIcon />Locked</span>}
+              </div>
             </div>
           ) : (
-            <div className={styles.list}>
+            <div>
               {monthDaysDesc.map((day) => {
                 const hasHistory = !!day.history;
                 const solved = hasHistory && !!day.history?.completed;
                 const dnf = hasHistory && !day.history?.completed;
 
-                const statusLabel = day.locked
+                const statusLabel = day.disabled ? 'Unavailable' : day.locked
                   ? 'Locked'
                   : solved
                     ? 'Solved'
@@ -683,9 +596,9 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
                     onClick={() => onDayClick(day.date)}
                     disabled={day.disabled}
                   >
+                    <span aria-hidden="true" className={styles.listTile} data-locked={day.locked}>{day.dayNumber}</span>
                     <div className={styles.listRowLeft}>
-                      <div className={styles.listRowTitle}>{day.isToday ? 'Today' : formatDateDisplay(day.date)}</div>
-                      <div className={styles.listRowSubtitle}>Day {day.dayNumber}</div>
+                      <div>{day.isToday ? 'Today' : formatDateDisplay(day.date)}</div>
                     </div>
 
                     <div className={styles.listRowRight}>
@@ -700,9 +613,9 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
                                 : styles.statusUnplayed
                         }`}
                       >
-                        {statusLabel}
+                        {day.locked && <LockIcon />}{statusLabel}
                       </span>
-                      <span className={styles.listRowTime}>{timeLabel ?? '—'}</span>
+                      {timeLabel && <span className={styles.listRowTime}>{timeLabel}</span>}
                     </div>
                   </button>
                 );
@@ -711,37 +624,21 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
           )}
         </div>
 
-        {/* Next month panel */}
-        {nextMonthId && (
-          <div className={styles.monthPanel}>
-            <div className={styles.calendar}>
-              <div className={styles.weekdays}>
-                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-                  <div key={`${nextMonthId}-${i}`} className={styles.weekday}>{d}</div>
-                ))}
-              </div>
-              <div className={styles.grid}>
-                {/* Render cells for next month - simplified for now */}
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
-
-
-      {!entitled && (
+      {daysState.status === 'error' && <p role="alert">Couldn’t load saved puzzles. Please reload.</p>}
+      {!entitled && firstLocked && (
         <div className={styles.hintBar}>
           <div>
-            <div className={styles.hintTitle}>Get Mazle+!</div>
-            <div className={styles.subtle}>Unlock the archive and remove ads</div>
+            <div className={styles.hintTitle}>Full archive</div>
+            <div className={styles.subtle}>Pay once. Keep access.</div>
           </div>
           <button
             type="button"
             className={styles.hintButton}
-            onClick={() => openPaywallForDate(requestedDate ?? yesterdayNy)}
+            onClick={() => openPaywallForDate(firstLocked)}
           >
-            Unlock
+            {selectedPlan ? `Unlock · ${selectedPlan.formattedPrice}` : 'Unlock'}
           </button>
         </div>
       )}
@@ -749,9 +646,9 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
       {paywallOpen && (
         <div className={styles.paywallBackdrop} role="dialog" aria-modal="true" aria-label="Unlock archive" onClick={closePaywall}>
           <div className={styles.paywallCard} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.paywallTitle}>Get Mazle+</div>
+            <div className={styles.paywallTitle}>Unlock the archive</div>
             <div className={styles.paywallSubtitle}>
-              Unlocks the archive to play past mazes and removes ads.
+              Play all saved mazes, including each new daily puzzle as it enters the archive. No subscription.
             </div>
             <div className={styles.paywallActions}>
               {entitled ? (
@@ -762,50 +659,14 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
                 <>
                   {offerState.status === 'loaded' ? (
                     <div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem', maxWidth: '260px', margin: '0 auto 0.75rem' }}>
-                        <button
-                          type="button"
-                          className={`${styles.planOption} ${selectedPlanId === 'monthly' ? styles.planOptionSelected : ''}`}
-                          onClick={() => setSelectedPlanId('monthly')}
-                          disabled={!offerState.data.plans.some((p) => p.id === 'monthly') || paywallBusy}
-                        >
-                          <div className={styles.planOptionTitle}>Monthly</div>
-                          <div className={styles.planOptionPrice}>
-                            {offerState.data.plans.find((p) => p.id === 'monthly')?.formattedPrice ?? '…'}
-                          </div>
+                      <div className={styles.paywallPrice}>{selectedPlan?.formattedPrice} USD · one time</div>
+                      {isSignedIn ? (
+                        <button type="button" className={styles.primary} onClick={handleCheckout} disabled={paywallBusy || !selectedPlan}>
+                          {paywallBusy ? 'Opening Stripe…' : 'Unlock with Stripe'}
                         </button>
-                        <button
-                          type="button"
-                          className={`${styles.planOption} ${selectedPlanId === 'lifetime' ? styles.planOptionSelected : ''}`}
-                          onClick={() => setSelectedPlanId('lifetime')}
-                          disabled={!offerState.data.plans.some((p) => p.id === 'lifetime') || paywallBusy}
-                        >
-                          <div className={styles.planOptionTitle}>Lifetime</div>
-                          <div className={styles.planOptionPrice}>
-                            {offerState.data.plans.find((p) => p.id === 'lifetime')?.formattedPrice ?? '…'}
-                          </div>
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.primary}
-                        onClick={isSignedIn ? handleCheckout : () => setSignInExpanded(true)}
-                        disabled={paywallBusy || !selectedPlan || (signInExpanded && !isSignedIn)}
-                        style={{ display: 'block', margin: '0 auto', width: '100%', maxWidth: '280px' }}
-                      >
-                        {paywallBusy
-                          ? 'Processing…'
-                          : !selectedPlan
-                            ? 'Select a plan'
-                            : !isSignedIn
-                              ? 'Sign in to Subscribe'
-                              : selectedPlan.purchaseType === 'subscription'
-                                ? `Subscribe`
-                                : `Unlock lifetime`}
-                      </button>
-
-                      {!isSignedIn && (
-                        <div className={`${styles.signInOptions} ${signInExpanded ? styles.signInOptionsVisible : ''}`}>
+                      ) : (
+                        <div>
+                          <p className={styles.paywallSubtitle}>Sign in to keep access across devices.</p>
                           <button
                             type="button"
                             className={styles.googleButton}
@@ -828,12 +689,17 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
                               </span>
                             </div>
                           </button>
+                          {(process.env.NEXT_PUBLIC_APPLE_OIDC_ENABLED === '1' || process.env.NEXT_PUBLIC_APPLE_OIDC_ENABLED === 'true') && (
+                            <button type="button" className={styles.secondary} onClick={() => handleSignIn('apple')}>
+                              Continue with Apple
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
                   ) : (
                     <button type="button" className={styles.primary} disabled>
-                      Loading plan info…
+                      {offerState.status === 'error' ? 'Purchases unavailable' : 'Loading price…'}
                     </button>
                   )}
                 </>
@@ -844,13 +710,13 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
               </button>
             </div>
 
+            {checkoutError && <p role="alert">Checkout unavailable. Try again later.</p>}
             {meState.status === 'error' && (
               <div className={styles.inlineNotice}>Unable to load account state.</div>
             )}
             {offerState.status === 'error' && (
               <div className={styles.inlineNotice}>Unable to load price. Try again later.</div>
             )}
-
 
           </div>
         </div>
@@ -870,12 +736,12 @@ function ArchiveView({ presentation = 'overlay', initialTodayNy, mode = 'trail',
         <div className={styles.paywallBackdrop} role="dialog" aria-modal="true" aria-label="Unlock failed" onClick={() => setCheckoutState('idle')}>
           <div className={styles.paywallCard} onClick={(e) => e.stopPropagation()}>
             <div className={styles.paywallTitle}>Still unlocking…</div>
-            <div className={styles.paywallSubtitle}>We couldn’t confirm your entitlement yet.</div>
+            <div className={styles.paywallSubtitle}>Your payment may still be processing. Refresh to check access before paying again.</div>
             <div className={styles.paywallActions}>
               <button
                 type="button"
                 className={styles.primary}
-                onClick={() => router.refresh()}
+                onClick={() => window.location.reload()}
               >
                 Refresh
               </button>

@@ -59,21 +59,19 @@ export type ClaimResponse = {
 
 export type ArchiveOfferResponse = {
   plans: Array<{
-    id: 'monthly' | 'lifetime';
+    id: 'lifetime';
     priceId: string;
     formattedPrice: string;
     currency: string;
-    purchaseType: 'subscription' | 'one_time';
-    interval?: 'month';
+    purchaseType: 'one_time';
   }>;
-  defaultPlanId: 'monthly' | 'lifetime';
+  defaultPlanId: 'lifetime';
   grants: Array<'archive_access' | 'ads_removed'>;
 };
 
 export type CheckoutRequest = {
   priceId: string;
-  successUrl: string;
-  cancelUrl: string;
+  date: string;
 };
 
 export type CheckoutResponse = {
@@ -388,6 +386,7 @@ export type ProfileUpdateResponse = {
 };
 
 export type ArchiveDay = {
+  available: boolean;
   date: string;
   locked: boolean;
 };

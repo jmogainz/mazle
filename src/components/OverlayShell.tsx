@@ -6,6 +6,7 @@ import styles from './OverlayShell.module.css';
 
 type OverlayShellProps = {
   title: string;
+  appearance?: 'default' | 'inset';
   subtitle?: string;
   children: React.ReactNode;
   variant?: 'overlay' | 'page';
@@ -19,6 +20,7 @@ type OverlayShellProps = {
 
 export default function OverlayShell({
   title,
+  appearance = 'default',
   subtitle,
   children,
   variant = 'overlay',
@@ -75,7 +77,7 @@ export default function OverlayShell({
 
   return (
     <div
-      className={containerClass}
+      className={containerClass} data-appearance={appearance}
       role="dialog"
       aria-modal={variant === 'overlay' ? 'true' : undefined}
       aria-label={ariaLabel ?? title}

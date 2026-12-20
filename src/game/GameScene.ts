@@ -741,15 +741,11 @@ export class GameScene extends Phaser.Scene {
     // Block input during respawn sequence
     this.isAnimating = true;
 
-    // Visual Feedback: Camera Shake & Subtle Red Flash
-    this.cameras.main.shake(200, 0.01);
-
-    // Flash overlay
-    this.flashOverlay.setAlpha(0.3);
+    this.flashOverlay.setAlpha(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.12);
     this.tweens.add({
       targets: this.flashOverlay,
       alpha: 0,
-      duration: 300,
+      duration: 180,
       ease: 'Quad.easeOut'
     });
 
@@ -837,21 +833,18 @@ export class GameScene extends Phaser.Scene {
     // Hide player
     this.player.setVisible(false);
 
-    // Final intense flash and shake
-    this.cameras.main.shake(400, 0.015);
-    this.flashOverlay.setAlpha(0.5);
+    // One short pulse before the result, without camera movement.
+    this.flashOverlay.setAlpha(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.22);
 
     if (this.gameOverFlashTween) {
       this.gameOverFlashTween.stop();
       this.gameOverFlashTween = null;
     }
 
-    // Linger the flash then fade
     this.gameOverFlashTween = this.tweens.add({
       targets: this.flashOverlay,
       alpha: 0,
-      duration: 600,
-      delay: 200, // Linger for 200ms before fading
+      duration: 220,
       ease: 'Quad.easeOut',
       onComplete: () => {
         this.gameOverFlashTween = null;

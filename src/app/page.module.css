@@ -884,7 +884,7 @@
 }
 
 /* Hide canvas while loader is visible */
-.gameFrameLoading :global(canvas) {
+.gameFrameLoading :global(.game-container canvas) {
   visibility: hidden;
   transition: none;
 }
@@ -894,7 +894,7 @@
 }
 
 /* Canvas styling - ensure canvas defines the frame size */
-.gameFrame :global(canvas) {
+.gameFrame :global(.game-container canvas) {
   display: block;
   border-radius: 10px;
   width: 100%;
@@ -906,7 +906,7 @@
 
 /* Blur the board itself so no sharp pixels survive at the rim. Blur the
    dim layer outside its mask so the feather can extend beyond the contour. */
-.gameFrameBlurred :global(canvas),
+.gameFrameBlurred :global(.game-container canvas),
 .darkOverlayVisible {
   filter: blur(12px);
 }
@@ -944,32 +944,6 @@
   transition: filter 0.2s ease-out;
 }
 
-/* Life flash overlay */
-.lifeFlash {
-  position: absolute;
-  top: var(--board-inset-top);
-  right: var(--board-inset-x);
-  bottom: var(--board-inset-bottom);
-  left: var(--board-inset-x);
-  background: #ef476f;
-  pointer-events: none;
-  z-index: 15;
-  animation: flashFade 0.5s ease-in-out 3;
-  border-radius: var(--board-radius);
-  overflow: hidden;
-}
-
-@keyframes flashFade {
-
-  0%,
-  100% {
-    opacity: 0;
-  }
-
-  50% {
-    opacity: 0.3;
-  }
-}
 
 /* Start/Result overlay - sits above blur */
 .startOverlay {
@@ -1057,69 +1031,8 @@
 }
 
 /* Unified share button (works on all devices) */
-.shareButton {
-  background: var(--color-primary);
-  color: var(--color-background);
-  border: 2px solid var(--color-primary);
-  border-radius: 10px;
-  padding: calc(0.65rem * var(--ui-scale)) calc(1.25rem * var(--ui-scale));
-  font-size: calc(0.9rem * var(--ui-scale));
-  font-weight: 700;
-  font-family: var(--font-main);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-  box-shadow: 0 3px 10px rgba(106, 170, 100, 0.25);
-  transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.2s, transform 0.2s, box-shadow 0.2s, padding 0.15s ease-out, font-size 0.15s ease-out;
-  touch-action: manipulation;
-}
+.shareButton { composes: primary from '../components/ResultSurface.module.css'; }
 
-.shareButton:active {
-  background: transparent;
-  color: var(--color-primary);
-  border-color: var(--color-primary);
-  transform: translateY(0);
-}
-
-.shareButtonFailed {
-  background: var(--color-error);
-  border-color: var(--color-error);
-  box-shadow: 0 3px 10px rgba(239, 68, 68, 0.25);
-}
-
-.shareButtonFailed:active {
-  background: transparent;
-  color: var(--color-error);
-  border-color: var(--color-error);
-}
-
-@media (hover: hover) {
-  .shareButton:hover {
-    transform: translateY(-2px);
-    background: transparent;
-    color: var(--color-primary);
-    box-shadow: 0 6px 16px rgba(106, 170, 100, 0.4);
-  }
-
-  .shareButtonFailed:hover {
-    background: transparent;
-    color: var(--color-error);
-    box-shadow: 0 6px 16px rgba(239, 68, 68, 0.4);
-  }
-}
-
-@media (hover: none) {
-  .shareButton:active {
-    transform: translateY(1px);
-    box-shadow: 0 1px 6px rgba(106, 170, 100, 0.3);
-  }
-
-  .shareButtonFailed:active {
-    box-shadow: 0 1px 6px rgba(239, 68, 68, 0.3);
-  }
-}
-
-/* Controls row with icon buttons flanking share button */
 .controlsRow {
   display: flex;
   align-items: center;
@@ -1143,39 +1056,9 @@
 }
 
 .iconButton {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(44px * var(--ui-scale));
-  height: calc(44px * var(--ui-scale));
-  background: var(--color-surface);
-  border: 2px solid var(--color-border);
-  border-radius: 10px;
-  color: var(--color-secondary);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-@media (hover: hover) {
-  .iconButton:hover {
-    background: rgba(var(--color-primary-rgb, 99, 102, 241), 0.15);
-    border-color: var(--color-primary);
-    color: var(--color-primary);
-    transform: translateY(-2px);
-  }
-}
-
-.iconButton:active {
-  transform: translateY(0);
-}
-
-@media (hover: none) {
-  .iconButton:active {
-    transform: translateY(1px);
-    background: rgba(var(--color-primary-rgb, 99, 102, 241), 0.15);
-    border-color: var(--color-primary);
-    color: var(--color-primary);
-  }
+  composes: secondary from '../components/ResultSurface.module.css';
+  width: 44px;
+  --button-padding: 0;
 }
 
 .iconButton svg {
@@ -1346,153 +1229,60 @@
 }
 
 .previousResult {
+  composes: card from '../components/ResultSurface.module.css';
   text-align: center;
-  padding: calc(1.25rem * var(--ui-scale)) calc(1rem * var(--ui-scale));
-  background: var(--color-background);
-  border-radius: 14px;
-  border: 2px solid var(--color-border);
-  backdrop-filter: blur(4px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
-  width: 90%;
-  max-width: calc(320px * var(--ui-scale));
-  font-family: var(--font-main);
-  transition: padding 0.15s ease-out, max-width 0.15s ease-out;
+  --card-width: min(94%, 330px);
+  --card-padding: clamp(12px, 4vw, 18px);
+  font-variant-numeric: tabular-nums;
 }
 
 .previousResultTitle {
-  color: var(--color-text);
-  font-size: calc(0.85rem * var(--ui-scale));
-  margin: 0 0 calc(0.75rem * var(--ui-scale)) 0;
-  font-weight: 600;
-  transition: font-size 0.15s ease-out;
+  font-weight: 800;
+  font-size: clamp(.94rem, 4.3vw, 1.1rem);
+  letter-spacing: -.015em;
 }
 
 .previousResultStats {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  gap: calc(1rem * var(--ui-scale));
-  margin-bottom: calc(0.5rem * var(--ui-scale));
+  margin: 13px 0;
+
 }
 
-.previousResultAttempts,
-.previousResultTimeBlock {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: calc(50px * var(--ui-scale));
+.previousResultAttempts, .previousResultTimeBlock {
+  display: grid;
+  gap: 1px;
 }
 
-.previousResultAttemptsValue,
-.previousResultTimeValue {
-  font-size: calc(1.1rem * var(--ui-scale));
+.previousResultAttemptsValue, .previousResultTimeValue {
+  font-size: 1.15rem;
   font-weight: 800;
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
 }
 
-.previousResultAttemptsLabel,
-.previousResultTimeLabel {
-  font-size: calc(0.65rem * var(--ui-scale));
-  color: var(--color-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
+.previousResultAttemptsLabel, .previousResultTimeLabel {
+  font-size: .775rem;
+  font-weight: 700;
+  color: var(--text-quiet);
 }
 
-.previousResultCharacter {
-  width: calc(64px * var(--ui-scale));
-  height: calc(80px * var(--ui-scale));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.previousResultCharacterSvg {
-  width: calc(64px * var(--ui-scale));
-  height: auto;
-  overflow: visible;
-}
+.previousResultCharacter { width: 57px; height: 64px; }
 
 .previousResultCountdown {
-  color: var(--color-text);
-  font-size: calc(0.85rem * var(--ui-scale));
-  margin: calc(0.75rem * var(--ui-scale)) 0 0 0;
+  color: var(--text-quiet);
+  font-size: .85rem;
+  margin-top: 12px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Crown animation for the overlay */
-.crownGroup {
-  animation: crownBob 1.8s ease-in-out infinite;
-  transform-origin: center center;
-}
-
-.crownGlow {
-  opacity: 0.5;
-  animation: crownGlowPulse 2s ease-in-out infinite alternate;
-}
-
-@keyframes crownBob {
-
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-0.5px);
-  }
-}
-
-@keyframes crownGlowPulse {
-  from {
-    opacity: 0.3;
-  }
-
-  to {
-    opacity: 0.6;
-  }
 }
 
 .previousResultActions {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: calc(0.6rem * var(--ui-scale));
-  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
-
-.previousResultActions .viewResultButtonFull {
-  flex: 1;
-}
-
-.previousResultActions .shareButton {
-  flex: 1;
-}
-
-.viewResultButtonFull {
-  padding: calc(0.6rem * var(--ui-scale)) calc(1rem * var(--ui-scale));
-  background: transparent;
-  color: var(--color-text);
-  border: 2px solid var(--color-border);
-  border-radius: 10px;
-  font-size: calc(0.8rem * var(--ui-scale));
-  font-weight: 700;
-  font-family: var(--font-main);
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.viewResultButtonFull:hover {
-  transform: translateY(-2px);
-  background: var(--color-text);
-  color: var(--color-background);
-  border-color: var(--color-text);
+.viewResultButtonFull { composes: secondary from '../components/ResultSurface.module.css'; }
+@media (prefers-reduced-motion: reduce) {
+  .controlsRowVisible { animation: none; }
 }
 
 .inlineResultContainer {

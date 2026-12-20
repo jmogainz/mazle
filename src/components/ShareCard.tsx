@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import Image from 'next/image';
+import ResultCharacter from './ResultCharacter';
 import { GameMode, MapType } from '@/game/types';
 import { formatTime } from '@/utils/storage';
 import { api } from '@/lib/api';
@@ -18,6 +18,7 @@ export interface ShareCardTrailResult {
 interface ShareCardProps {
   puzzleNumber: number;
   puzzleLabel?: string;
+  archiveDateLabel?: string;
   shareUrl?: string;
   analyticsDate?: string; // NY date for daily analytics (omit for non-daily shares)
   timeMs: number;
@@ -127,6 +128,7 @@ function fallbackCopyToClipboard(text: string): boolean {
 export default function ShareCard({
   puzzleNumber,
   puzzleLabel,
+  archiveDateLabel,
   shareUrl,
   analyticsDate,
   timeMs,
@@ -445,7 +447,7 @@ export default function ShareCard({
       case 'failed':
         return 'Failed';
       default:
-        return 'Send Score';
+        return 'Share';
     }
   };
 
@@ -465,89 +467,37 @@ export default function ShareCard({
   return (
     <div className={inline ? styles.inlineContainer : styles.overlay} onClick={!inline ? onClose : undefined} aria-label={isTrail ? 'Result' : undefined}>
       <div
-        className={`${styles.card} ${effectiveFailed ? styles.cardFailed : styles.cardSuccess} ${inline ? styles.cardInline : ''}`}
+        data-failed={effectiveFailed}
+        className={`${styles.card} ${inline ? styles.cardInline : ''}`}
         onClick={(e) => e.stopPropagation()}
       >
         {!inline && (
-          <button className={styles.closeButton} onClick={onClose}>
+          <button className={styles.closeButton} aria-label="Close result" onClick={onClose}>
             ✕
           </button>
         )}
 
         <div className={styles.header}>
-          {effectiveFailed ? (
-            <Image
-              src="/assets/images/dead_character.svg"
-              alt="Game Over"
-              width={64}
-              height={64}
-              className={styles.characterIcon}
-              priority
-            />
-          ) : (
-            <div className={styles.victoryCharacterContainer}>
-              <svg viewBox="0 -16 64 80" className={styles.victoryCharacterSvg} width="64" height="80">
-                {/* Shadow */}
-                <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
-
-                {/* Body */}
-                <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
-
-                {/* Eyes */}
-                <circle cx="26" cy="24" r="6" fill="white" />
-                <circle cx="38" cy="24" r="6" fill="white" />
-
-                {/* Pupils */}
-                <circle cx="28" cy="24" r="3" fill="black" />
-                <circle cx="40" cy="24" r="3" fill="black" />
-
-                {/* Animated Crown */}
-                <g className={styles.crownGroup}>
-                  {/* Glow Effect - dilated and blurred */}
-                  <path
-                    d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
-                    fill="#FFE082"
-                    stroke="#FFE082"
-                    strokeWidth="8"
-                    strokeLinejoin="round"
-                    transform="translate(0, -6)"
-                    className={styles.crownGlow}
-                    filter="url(#softGlow)"
-                  />
-                  {/* Main Crown */}
-                  <path
-                    d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
-                    fill="#FFD700"
-                    stroke="#DAA520"
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                    transform="translate(0, -6)"
-                  />
-                </g>
-
-                <defs>
-                  <filter id="softGlow" x="-100%" y="-100%" width="300%" height="300%">
-                    <feGaussianBlur stdDeviation="6" result="coloredBlur" />
-                  </filter>
-                </defs>
-              </svg>
-            </div>
-          )}
+          <div className={styles.characterIcon}>
+            <ResultCharacter completed={!effectiveFailed} />
+          </div>
           <h2 className={styles.title}>{effectiveFailed ? 'Game Over' : 'Victory'}</h2>
           <span className={styles.puzzleNumber}>
-            {mapEmoji ? `${mapEmoji} ` : ''}Mazle {displayLabel}
+            {archiveDateLabel
+              ? `Mazle #${puzzleNumber} · ${archiveDateLabel}`
+              : `${mapEmoji ? `${mapEmoji} ` : ''}Mazle ${displayLabel}`}
           </span>
         </div>
 
         <div className={styles.mainStat}>
           <span className={styles.mainStatValue}>{formatTime(effectiveTimeMs)}</span>
-          <span className={styles.mainStatLabel}>TOTAL TIME</span>
+          <span className={styles.mainStatLabel}>Total time</span>
         </div>
 
         {effectiveFailed && (
           <div className={styles.subStat}>
             <span>
-              Best Attempt: {bestAttempt}/{safeOptimalMoves} moves
+              Best attempt · {bestAttempt}/{safeOptimalMoves} moves
             </span>
           </div>
         )}
@@ -565,11 +515,11 @@ export default function ShareCard({
             <div className={styles.trailGrade}>
               {trailCleanPar ? (
                 <span className={styles.trailCleanBadge} data-testid="trail-clean-par">
-                  Par {trailPar} · Clean
+                  Clean run
                 </span>
               ) : (
                 <span className={styles.trailOverPar} data-testid="trail-over-par">
-                  +{trailOverPar} over par
+                  {trailOverPar} over par
                 </span>
               )}
             </div>
@@ -577,9 +527,9 @@ export default function ShareCard({
         ) : (
         <div className={styles.progressSection}>
           <div className={styles.progressHeader}>Attempts</div>
-          <div className={styles.progressList}>
+          <div role="list">
             {bars.map((bar, idx) => (
-              <div className={styles.progressRow} key={idx}>
+              <div className={styles.progressRow} role="listitem" key={idx}>
                 <span className={styles.progressLabel}>{idx + 1}</span>
                 <div className={styles.progressBar}>
                   <div
@@ -623,8 +573,7 @@ export default function ShareCard({
         </div>
 
         {/* Support Section */}
-        <div className={styles.supportSection}>
-          <p className={styles.supportText}>Help us keep building new features!</p>
+        <div aria-label="Support and feedback" role="group">
 
           {!feedbackOpen ? (
             <div className={styles.supportRow}>

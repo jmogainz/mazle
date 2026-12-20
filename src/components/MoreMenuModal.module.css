@@ -20,17 +20,25 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.2rem;
+  gap: 0;
   animation: dropdownIn 0.15s ease-out;
 
-  /* Fix overlap legibility without adding a heavy box */
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  background: rgba(var(--color-surface-rgb), 0.7);
-  border-radius: 12px;
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-background);
+  border-radius: 16px;
   padding: 0.5rem;
   /* Minimal shadow to lift it off the maze */
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 3px 18px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+@supports (backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px)) {
+  .dropdown {
+    background: color-mix(in srgb, var(--color-background) 84%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
 }
 
 @keyframes dropdownIn {
@@ -50,6 +58,10 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.35rem 0.5rem;
+  min-height: 44px;
+  flex-shrink: 0;
+  width: 100%;
+  justify-content: flex-end;
   border: none;
   background: transparent;
   cursor: pointer;
@@ -73,16 +85,22 @@
 
 .menuItem:active {
   opacity: 0.7;
-  transform: scale(0.96);
+  transform: scale(0.985);
 }
 
 .menuItem svg {
   flex-shrink: 0;
-  width: calc(24px * var(--ui-scale, 1));
-  height: calc(24px * var(--ui-scale, 1));
+  width: calc(21px * var(--ui-scale, 1));
+  height: calc(21px * var(--ui-scale, 1));
   text-align: center;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
+
+@media (prefers-reduced-motion: reduce) {
+  .dropdown { animation: none; }
+  .menuItem { transition: none; }
+  .menuItem:active { transform: none; }
+}

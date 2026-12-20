@@ -212,11 +212,10 @@ function RecentPuzzlesModal({ stats, accountHistory, onClose, onPlay, onShare, d
               <p>No recent puzzles available yet.</p>
             </div>
           ) : (
-            recentDays.map((day, index) => (
+            recentDays.map((day) => (
               <div
                 key={day.date}
-                className={`${styles.puzzleCard} ${day.completed ? styles.puzzleCardCompleted : styles.puzzleCardAvailable} ${dailyInProgress && !day.completed ? styles.puzzleCardLocked : ''}`}
-                style={{ animationDelay: `${index * 0.08}s` }}
+                className={`${styles.puzzleCard} ${day.completed ? styles.puzzleCardCompleted : ''} ${dailyInProgress && !day.completed ? styles.puzzleCardLocked : ''}`}
               >
                 <div className={styles.puzzleInfo}>
                   <div className={styles.puzzleNumber}>#{day.puzzleNumber}</div>

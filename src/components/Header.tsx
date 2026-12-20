@@ -96,10 +96,10 @@ export default function Header({
           }}
           aria-label="Help"
         >
-          <svg width="22" height="22" viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth="20" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="22" height="22" viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth="18" aria-hidden="true" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="128" cy="128" r="96"></circle>
-            <circle cx="128" cy="180" r="14" stroke="none" fill="currentColor"></circle>
-            <path d="M128,144v-8c0-20,28-20,28-48a28,28,0,1,0-56,0"></path>
+            <circle cx="128" cy="181" r="12" stroke="none" fill="currentColor"></circle>
+            <path d="M128 143c0-16 27-17 27-41a27 26 0 0 0-54 0"></path>
           </svg>
         </Link>
         {showThemeToggle && (

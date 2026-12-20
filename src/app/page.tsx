@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { Header, GameUI, ShareCard, StatsModal, HelpModal, ErrorBoundary, Loader, DevTools, AdSlot, RecentPuzzlesModal } from '@/components';
+import ResultCharacter from '@/components/ResultCharacter';
 import type { StatsModalMeData, StatsHistoryEntry } from '@/components/StatsModal';
 import LeaderboardFallback from '@/components/LeaderboardFallback';
 import UiDevModal from '@/components/UiDevModal';
@@ -312,59 +313,6 @@ function mergeServerResultIntoLocal(server: ServerDailyResult, local: DailyStats
   return next;
 }
 
-function ResultCharacter({ completed }: { completed: boolean }) {
-  if (!completed) {
-    return (
-      <svg viewBox="0 0 64 64" className={styles.previousResultCharacterSvg}>
-        <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
-        <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
-        <path d="M22 20 L30 28 M30 20 L22 28" stroke="white" strokeWidth="3" strokeLinecap="round" />
-        <path d="M34 20 L42 28 M42 20 L34 28" stroke="white" strokeWidth="3" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 -16 64 80" className={styles.previousResultCharacterSvg}>
-      {/* Shadow */}
-      <ellipse cx="32" cy="48" rx="32" ry="12" fill="black" fillOpacity="0.25" />
-      {/* Body */}
-      <rect x="16" y="12" width="32" height="36" rx="6" fill="#FF4D4D" stroke="#CC0000" strokeWidth="2.5" />
-      {/* Eyes */}
-      <circle cx="26" cy="24" r="6" fill="white" />
-      <circle cx="38" cy="24" r="6" fill="white" />
-      {/* Pupils */}
-      <circle cx="28" cy="24" r="3" fill="black" />
-      <circle cx="40" cy="24" r="3" fill="black" />
-      {/* Crown */}
-      <g className={styles.crownGroup}>
-        <path
-          d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
-          fill="#FFE082"
-          stroke="#FFE082"
-          strokeWidth="8"
-          strokeLinejoin="round"
-          transform="translate(0, -6)"
-          className={styles.crownGlow}
-          filter="url(#softGlowOverlay)"
-        />
-        <path
-          d="M16 12 L16 0 L24 8 L32 0 L40 8 L48 0 L48 12 Z"
-          fill="#FFD700"
-          stroke="#DAA520"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          transform="translate(0, -6)"
-        />
-      </g>
-      <defs>
-        <filter id="softGlowOverlay" x="-100%" y="-100%" width="300%" height="300%">
-          <feGaussianBlur stdDeviation="6" result="coloredBlur" />
-        </filter>
-      </defs>
-    </svg>
-  );
-}
-
 // Dynamic import for Phaser (client-side only)
 const PhaserGame = dynamic(() => import('@/game/PhaserGame'), {
   ssr: false,
@@ -467,7 +415,6 @@ export default function Home() {
   const [hintsEnabled, setHintsEnabled] = useState(true);
   const [hintMode, setHintMode] = useState<HintMode>(DEFAULT_HINT_MODE);
   const [devMaxLives, setDevMaxLives] = useState(DEFAULT_LIVES);
-  const [lifeFlash, setLifeFlash] = useState(false);
   const [nextPuzzleCountdown, setNextPuzzleCountdown] = useState(() => getTimeUntilMidnightET());
   const [hasPendingRestore, setHasPendingRestore] = useState(false);
   const [initialStats, setInitialStats] = useState<{
@@ -499,7 +446,6 @@ export default function Home() {
   const adBottomRef = useRef<HTMLDivElement | null>(null);
   const adsReadyTimeoutRef = useRef<number | null>(null);
   const adTimeoutsRef = useRef<{ top?: number; bottom?: number }>({});
-  const lifeFlashTimerRef = useRef<number | null>(null);
   const solutionRevealKeyRef = useRef('');
   const deadFiguresShownRef = useRef(false);
   const pendingFailedCompletionRef = useRef<{ result: { moveCount: number; timeMs: number; optimalMoves: number; failed?: boolean; attempts?: any[] } } | null>(null);
@@ -1995,17 +1941,6 @@ export default function Home() {
       if (lives === 0) {
         penaltySettledRef.current = false;
       }
-      // Let GameScene handle the final life flash to avoid double-flashing.
-      if (lives > 0) {
-        if (lifeFlashTimerRef.current !== null) {
-          window.clearTimeout(lifeFlashTimerRef.current);
-        }
-        setLifeFlash(true);
-        lifeFlashTimerRef.current = window.setTimeout(() => {
-          setLifeFlash(false);
-          lifeFlashTimerRef.current = null;
-        }, 500);
-      }
     });
 
     // Save in-progress state on each state update (for resume after refresh)
@@ -2227,10 +2162,6 @@ export default function Home() {
 
   useEffect(() => {
     return () => {
-      if (lifeFlashTimerRef.current !== null) {
-        window.clearTimeout(lifeFlashTimerRef.current);
-        lifeFlashTimerRef.current = null;
-      }
     };
   }, []);
 
@@ -2355,11 +2286,6 @@ export default function Home() {
   }, [reviewAttemptIndex]);
 
   const handleRestart = useCallback(() => {
-    if (lifeFlashTimerRef.current !== null) {
-      window.clearTimeout(lifeFlashTimerRef.current);
-      lifeFlashTimerRef.current = null;
-    }
-    setLifeFlash(false);
     setIsPlaying(false);
     gameControlsRef.current?.restart();
     resetSolutionFlowState();
@@ -2415,11 +2341,6 @@ export default function Home() {
     setShowInlineResult(false);
     setTrailRunResult(null);
     setReviewAttemptIndex(null);
-    if (lifeFlashTimerRef.current !== null) {
-      window.clearTimeout(lifeFlashTimerRef.current);
-      lifeFlashTimerRef.current = null;
-    }
-    setLifeFlash(false);
     resetSolutionFlowState();
     setSolutionShown(false);
     setShowReplayButton(false);
@@ -3351,7 +3272,6 @@ export default function Home() {
                 {/* Game overlays - only shown when game is ready and loader is hidden */}
                 {puzzle && isGameReady && isIdentityChecked && (
                   <>
-                    {lifeFlash && <div className={styles.lifeFlash} />}
                     {!isPlaying && !showInlineResult && !showShareCard && (
                       <div
                         className={`${styles.startOverlay} ${showMenu ? styles.blurred : ''}`}
@@ -3364,7 +3284,7 @@ export default function Home() {
                         {playMode === 'trail' && trailLocked && trailResult ? (
                           <div className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
                             <p className={styles.previousResultTitle}>
-                              {'You completed today\u2019s puzzle!'}
+                              {'You solved today’s maze'}
                             </p>
                             <div className={styles.previousResultStats}>
                               <div className={styles.previousResultAttempts}>
@@ -3372,7 +3292,7 @@ export default function Home() {
                                   {trailResult.moveCount}/{trailResult.par}
                                 </span>
                                 <span className={styles.previousResultAttemptsLabel}>
-                                  {trailResult.cleanPar ? 'clean par' : 'moves/par'}
+                                  {trailResult.cleanPar ? 'Clean par' : 'Moves / par'}
                                 </span>
                               </div>
                               <div className={styles.previousResultCharacter}>
@@ -3382,12 +3302,12 @@ export default function Home() {
                                 <span className={styles.previousResultTimeValue}>
                                   {formatTime(trailResult.activeTimeMs ?? 0)}
                                 </span>
-                                <span className={styles.previousResultTimeLabel}>time</span>
+                                <span className={styles.previousResultTimeLabel}>Time</span>
                               </div>
                             </div>
                             <div className={styles.previousResultActions}>
                               <button onClick={handleViewResult} className={styles.viewResultButtonFull}>
-                                View Result
+                                View result
                               </button>
                               <button
                                 onClick={handleShowShareCard}
@@ -3404,8 +3324,8 @@ export default function Home() {
                           <div className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
                             <p className={styles.previousResultTitle}>
                               {previousResult.completed
-                                ? 'You completed today\u2019s puzzle!'
-                                : 'You already played today\u2019s puzzle!'}
+                                ? 'You solved today’s maze'
+                                : 'Already played today'}
                             </p>
                             <div className={styles.previousResultStats}>
                               <div className={styles.previousResultAttempts}>
@@ -3414,7 +3334,7 @@ export default function Home() {
                                     ? 'DNF'
                                     : `${previousResult.attemptsUsed ?? (previousResult.attempts?.length ?? 0) + 1}/${devMaxLives}`}
                                 </span>
-                                <span className={styles.previousResultAttemptsLabel}>tries</span>
+                                <span className={styles.previousResultAttemptsLabel}>{previousResult.failed ? 'Result' : 'Tries'}</span>
                               </div>
                               <div className={styles.previousResultCharacter}>
                                 <ResultCharacter completed={previousResult.completed} />
@@ -3423,12 +3343,12 @@ export default function Home() {
                                 <span className={styles.previousResultTimeValue}>
                                   {formatTime(previousResult.timeMs ?? 0)}
                                 </span>
-                                <span className={styles.previousResultTimeLabel}>time</span>
+                                <span className={styles.previousResultTimeLabel}>Time</span>
                               </div>
                             </div>
                             <div className={styles.previousResultActions}>
                               <button onClick={handleViewResult} className={styles.viewResultButtonFull}>
-                                View Result
+                                View result
                               </button>
                               <button
                                 onClick={handleShowShareCard}

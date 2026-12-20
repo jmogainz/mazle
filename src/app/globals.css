@@ -7,8 +7,16 @@
 }
 
 :root {
+  --action-green: #336b4e;
+  --result-green: #32654c;
+  --tile-ice: #a3c9e5;
+  --tile-quiet: color-mix(in srgb, var(--color-text) 6%, var(--color-background));
+  --tile-depth: inset 0 3px 0 rgb(24 43 51 / 14%);
+  --text-quiet: color-mix(in srgb, var(--color-text) 66%, var(--color-background));
+  --result-line: rgba(var(--color-text-rgb), .12);
+
   /* Color palette - Waffle/Wordle inspired light theme */
-  --color-background: #faf9f5;
+  --color-background: #eee9de;
   --color-surface: #f3f3f3;
   --color-border: #d3d6da;
   --color-primary: #6aaa64;
@@ -45,6 +53,7 @@
 }
 
 :root[data-theme='dark'] {
+  --result-green: #a4d8ad;
   /* Background must contrast with dark wall tiles (#202124 face, #0a0a0a edge) */
   --color-background: #151021;
   --color-surface: #1e192e;

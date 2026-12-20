@@ -1,10 +1,24 @@
 'use client';
 
-import React from 'react';
-import { GameMode, MapType, HINTS_ENABLED } from '@/game/types';
-import styles from './HelpModal.module.css';
-import { HELP_CONTENT, HELP_CONTENT_CLASSIC } from './helpContent';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { GameMode, HINTS_ENABLED } from '@/game/types';
+import { arrow, Direction, goal, start, steps } from './helpContent';
+import styles from './HelpModal.module.css';
+
+const keys: Record<string, Direction> = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right', ArrowLeft: 'left',
+  w: 'up', a: 'left', s: 'down', d: 'right',
+};
+const directions = ['up', 'right', 'down', 'left'] as const;
+const offsets = { up: -10, right: 1, down: 10, left: -1 };
+const labels = {
+  up: 'Slide up ↑', right: 'Slide right →', down: 'Slide down ↓', left: 'Slide left ←',
+  reset: 'Play again', return: 'Back to arrow', hint: 'Show a hint',
+};
+function place(position: number) {
+  return { left: ((position % 10 + 0.5) * 100 / 9) + '%', top: ((Math.floor(position / 10) + 0.5) * 100 / 8) + '%' };
+}
 
 interface HelpModalProps {
   onClose: () => void;
@@ -12,203 +26,131 @@ interface HelpModalProps {
   mode?: GameMode;
 }
 
-function HelpModal({
-  onClose,
-  hintsEnabled = HINTS_ENABLED,
-  mode = 'trail',
-}: HelpModalProps) {
-  const isClassic = mode === 'classic';
-  const content = isClassic ? HELP_CONTENT_CLASSIC : HELP_CONTENT;
-  const showHints = isClassic && hintsEnabled;
+export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode = 'trail' }: HelpModalProps) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const touch = useRef<{ id: number; x: number; y: number } | null>(null);
+  const blockedUntil = useRef(0);
+  const [position, setPosition] = useState(start);
+  const [rules, setRules] = useState(false);
+  const [message, setMessage] = useState('');
+  const [hint, setHint] = useState(false);
+  const solved = position === goal;
+  const step = steps[position];
+  const action = hint ? 'up' : step.action;
+  const progress = position === start ? 0 : position === 17 ? 1 : [57, 67].includes(position) ? 2 : solved ? 4 : 3;
+
+  useEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    heading.current?.focus();
+    return () => dialog.close();
+  }, []);
+
+  function jump(to: number) {
+    blockedUntil.current = 0;
+    touch.current = null;
+    setPosition(to);
+    setHint(false);
+    setRules(false);
+    setMessage('');
+  }
+
+  function move(direction: Direction) {
+    if (rules || solved || performance.now() < blockedUntil.current) return;
+    const next = step.moves[direction];
+    if (!next) {
+      setMessage(position === 64 ? step.hint : 'That way is blocked. Try the suggested move.');
+      return;
+    }
+    // The arrow buttons unmount on exit. Keep keyboard input in the lesson.
+    if (position === arrow) heading.current?.focus({ preventScroll: true });
+    jump(next);
+    blockedUntil.current = performance.now() + 225;
+    if (position === arrow && next === 57) setMessage('You went backwards! Slide left to get back on the arrow.');
+  }
+
+  function advance() {
+    if (rules || action === 'reset') return jump(start);
+    if (action === 'return') return jump(arrow);
+    if (action === 'hint') {
+      setHint(true);
+      setMessage('The star is above you. Swipe up, even though the arrow points left.');
+      return;
+    }
+    move(action);
+  }
 
   return (
-    <div className={styles.overlay} onClick={onClose} data-testid="help-modal" data-mode={mode}>
-      <div className={styles.card} onClick={(e) => e.stopPropagation()}>
-        <button className={styles.closeButton} onClick={onClose} aria-label="Close">
-          <svg viewBox="0 0 24 24" className={styles.closeIcon}>
-            <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </button>
-
-        <h2 className={styles.title}>{content.title}</h2>
-
-        <div className={styles.goalSection}>
-          <div className={styles.tileGoalLarge}></div>
-          <div className={styles.goalTextWrapper}>
-            <p className={styles.goalText}>{content.goal.primary}</p>
-            {content.goal.secondary.map((line, index) => (
-              <p key={index} className={styles.goalSubtext}>{line}</p>
-            ))}
-          </div>
+    <dialog ref={modal} className={styles.card} aria-labelledby="help-title" data-testid="help-modal" data-mode={mode}
+      onCancel={onClose} onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onKeyDown={e => {
+        if (e.altKey || e.metaKey || e.ctrlKey) return;
+        const direction = keys[e.key];
+        if (direction) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) move(direction);
+        }
+      }}>
+      <div className={styles.content}>
+        <div className={styles.heading}>
+          <button aria-label="Restart practice" onClick={() => jump(start)}>↺</button>
+          <h2 ref={heading} tabIndex={-1} id="help-title">How to play</h2>
+          <button aria-label="Close" onClick={onClose}>×</button>
         </div>
-
-        <div className={styles.section}>
-          <h3 className={styles.sectionTitleCentered}>{content.controls.title}</h3>
-          <div className={styles.controlsRow}>
-            <div className={styles.controlOption}>
-              <div className={styles.controlIcon}>
-                {/* Phosphor Icon: Hand Swipe Right (Official) */}
-                <svg viewBox="0 0 256 256" className={styles.swipeIconStatic}>
-                  <path
-                    d="M216,140v36c0,25.59-8.49,42.85-8.85,43.58A8,8,0,0,1,200,224a7.9,7.9,0,0,1-3.57-.85,8,8,0,0,1-3.58-10.73c.06-.12,7.16-14.81,7.16-36.42V140a12,12,0,0,0-24,0v4a8,8,0,0,1-16,0V124a12,12,0,0,0-24,0v12a8,8,0,0,1-16,0V68a12,12,0,0,0-24,0V176a8,8,0,0,1-14.79,4.23l-18.68-30-.14-.23A12,12,0,1,0,41.6,162L70.89,212A8,8,0,1,1,57.08,220l-29.32-50a28,28,0,0,1,48.41-28.17L80,148V68a28,28,0,0,1,56,0V98.7a28,28,0,0,1,38.65,16.69A28,28,0,0,1,216,140Zm37.66-89.66-32-32a8,8,0,0,0-11.31,11.32L228.68,48H176a8,8,0,0,0,0,16h52.69L210.34,82.34a8,8,0,0,0,11.31,11.32l32-32A8,8,0,0,0,253.66,50.34Z"
-                    fill="currentColor"
-                  />
-                </svg>
-              </div>
-              <span className={`${styles.controlLabelKeys} ${styles.controlLabelSwipe}`}>
-                {content.controls.labels.swipe}
-              </span>
-            </div>
-            <div className={styles.controlOption}>
-              <div className={styles.controlKeys}>
-                <span className={styles.keySmall}><span className={styles.arrowUp}></span></span>
-                <div className={styles.keyRow}>
-                  <span className={styles.keySmall}><span className={styles.arrowLeft}></span></span>
-                  <span className={styles.keySmall}><span className={styles.arrowDown}></span></span>
-                  <span className={styles.keySmall}><span className={styles.arrowRight}></span></span>
-                </div>
-              </div>
-              <span className={styles.controlLabelKeys}>{content.controls.labels.arrows}</span>
-            </div>
-            <div className={styles.controlOption}>
-              <div className={styles.controlKeys}>
-                <span className={styles.keySmall}>W</span>
-                <div className={styles.keyRow}>
-                  <span className={styles.keySmall}>A</span>
-                  <span className={styles.keySmall}>S</span>
-                  <span className={styles.keySmall}>D</span>
-                </div>
-              </div>
-              <span className={styles.controlLabelKeys}>{content.controls.labels.wasd}</span>
-            </div>
-          </div>
+        <p className={styles.controls}><strong>Reach the star in 4 moves</strong>Swipe or use the arrow keys or WASD.</p>
+        {!rules && <div className={styles.board}
+          onPointerDown={e => {
+            if (!e.isPrimary || e.target !== e.currentTarget) return;
+            touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerCancel={() => { touch.current = null; }}
+          onPointerUp={e => {
+            const point = touch.current;
+            if (point?.id !== e.pointerId) return;
+            touch.current = null;
+            const x = e.clientX - point.x, y = e.clientY - point.y;
+            if (Math.max(Math.abs(x), Math.abs(y)) > 14) {
+              move(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up'));
+            }
+          }}>
+          <Image unoptimized src="/assets/images/lesson-board.png" width={576} height={512}
+            alt="Ice leads right, down to tan ground, then left to an arrow below the star." />
+          <Image unoptimized className={styles.player} style={place(position)} src="/assets/images/lesson-player.png"
+            width={288} height={320} alt="" />
+          {position === arrow && directions.map((direction, i) => (
+            <button key={direction} aria-label={'Move ' + direction} style={place(arrow + offsets[direction])}
+              onClick={() => move(direction)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" style={{ transform: 'rotate(' + i * 90 + 'deg)' }} aria-hidden="true">
+                <path d="m5 16 7-7 7 7" stroke="currentColor" fill="none" strokeWidth="3" strokeLinecap="round" />
+              </svg>
+            </button>
+          ))}
+          {solved && <span className={styles.finish} style={place(goal)} aria-hidden="true">
+            {Array.from({length: 8}, (_, i) => <i key={i} style={{ rotate: i * 45 + 'deg' }} />)}
+          </span>}
+        </div>}
+        <div className={styles.status}>
+          <strong>{rules ? 'Quick rules' : step.title}</strong>
+          {!rules && [1, 2, 3, 4].map(n => <i key={n} className={progress >= n ? styles.done : ''} />)}
         </div>
-
-        <div className={styles.section}>
-          <h3 className={styles.sectionTitleCentered}>{content.tiles.title}</h3>
-          <div className={styles.animationGridColumns}>
-            <div className={styles.animationColumn}>
-              {/* Ice - slides through and disappears */}
-              <div className={styles.animationDemo}>
-                <div className={styles.demoRow}>
-                  <div className={styles.demoTile}>
-                    <div className={styles.tileIceEx} />
-                    <div className={styles.playerSlides} />
-                  </div>
-                  <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                  <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                </div>
-                <span className={styles.demoLabel}>{content.tiles.labels.ice}</span>
-              </div>
-
-              {/* Ground - stops on ground */}
-              <div className={styles.animationDemo}>
-                <div className={styles.demoRow}>
-                  <div className={styles.demoTile}>
-                    <div className={styles.tileIceEx} />
-                    <div className={styles.playerStops} />
-                  </div>
-                  <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                  <div className={styles.demoTile}><div className={styles.tileFloorEx} /></div>
-                </div>
-                <span className={styles.demoLabel}>{content.tiles.labels.ground}</span>
-              </div>
-
-              {/* Wall - blocks in middle */}
-              <div className={styles.animationDemo}>
-                <div className={styles.demoRow}>
-                  <div className={styles.demoTile}>
-                    <div className={styles.tileIceEx} />
-                    <div className={styles.playerBumps} />
-                  </div>
-                  <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                  <div className={styles.demoTile}><div className={styles.tileWallEx} /></div>
-                </div>
-                <span className={styles.demoLabel}>{content.tiles.labels.wall}</span>
-              </div>
-            </div>
-
-            <div className={styles.animationColumn}>
-              {/* Ledge Bounce - blocks from side */}
-              <div className={styles.animationDemo}>
-                <div className={styles.demoRow}>
-                  <div className={styles.demoTile}>
-                    <div className={styles.tileIceEx} />
-                    <div className={styles.playerBumps} />
-                  </div>
-                  <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                  <div className={styles.demoTile}>
-                    <div className={styles.tileLedgeEx}>
-                      <span className={styles.ledgeArrowUp}></span>
-                    </div>
-                  </div>
-                </div>
-                <span className={styles.demoLabel}>Blocked</span>
-              </div>
-
-              {/* Ledge - one way entry only */}
-              <div className={styles.animationDemo}>
-                <div className={styles.demoLedgeGrid}>
-                  <div className={styles.demoRow}>
-                    <div className={styles.demoTile}>
-                      <div className={styles.tileIceEx} />
-                      <div className={styles.playerLedge} />
-                    </div>
-                    <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                    <div className={styles.demoTile}>
-                      <div className={styles.tileLedgeEx}>
-                        <span className={styles.ledgeArrowRight}></span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className={styles.demoRow}>
-                    <div className={styles.demoTile} style={{ visibility: 'hidden' }} />
-                    <div className={styles.demoTile} style={{ visibility: 'hidden' }} />
-                    <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                  </div>
-                  <div className={styles.demoRow}>
-                    <div className={styles.demoTile} style={{ visibility: 'hidden' }} />
-                    <div className={styles.demoTile} style={{ visibility: 'hidden' }} />
-                    <div className={styles.demoTile}><div className={styles.tileIceEx} /></div>
-                  </div>
-                </div>
-                <span className={styles.demoLabel}>{content.tiles.labels.ledge}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {showHints && (
-          <div className={styles.section}>
-            <h3 className={styles.sectionTitleCentered}>{content.hints.title}</h3>
-            <p className={styles.hintSubtext}>{content.hints.intro}</p>
-            <div className={styles.exampleRow}>
-              <div className={styles.exampleTile}>
-                <div className={styles.tileHintDark} />
-              </div>
-              <div className={styles.exampleTile}>
-                <div className={styles.tileHintLight} />
-              </div>
-              <div className={styles.exampleTile}>
-                <div className={styles.tileHintLight} />
-              </div>
-              <div className={styles.exampleTile}>
-                <div className={styles.tileHintDark} />
-              </div>
-              <div className={styles.exampleTile}>
-                <div className={styles.tileIceEx} />
-              </div>
-            </div>
-            <p className={styles.exampleCaption}>{content.hints.caption}</p>
-          </div>
-        )}
-
-        <button className={styles.gotItButton} onClick={onClose}>
-          {content.cta}
-        </button>
+        <p className={styles.hint} aria-live="polite">{rules
+          ? 'Slide across ice. Stop before walls and on tan ground. Follow arrows to enter, then leave any open way.'
+          : message || step.hint}</p>
+        <button className={styles.next} onClick={advance}>{rules ? 'Try practice' : labels[action]}</button>
+        <p className={styles.note}>{mode === 'classic'
+          ? <>Daily gives you 3 lives and 10 moves per try. {hintsEnabled && 'After a miss, green tiles show correct moves.'}</>
+          : 'In the archive, any route to the star wins. You can backtrack freely.'}</p>
+        {!rules && <button className={styles.extra} onClick={() => {
+          heading.current?.focus({ preventScroll: true });
+          if (solved) jump(arrow);
+          else setRules(true);
+        }}>
+          {solved ? 'Try another exit' : 'Quick rules'}
+        </button>}
       </div>
-    </div>
+    </dialog>
   );
 }
-
-export default React.memo(HelpModal);

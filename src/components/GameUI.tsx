@@ -391,11 +391,11 @@ export default function GameUI({
               key={moveCount}
               className={`${styles.trailMovesValue} ${loading ? styles.skeleton : ''}`}
               data-testid="trail-moves"
-              aria-label={`${moveCount} moves`}
+              aria-label={`${moveCount} ${moveCount === 1 ? 'move' : 'moves'}`}
             >
               {loading ? '00' : moveCount}
             </span>
-            <span className={styles.trailMovesLabel}>Moves</span>
+            <span className={styles.trailMovesLabel}>{moveCount === 1 ? 'Move' : 'Moves'}</span>
           </div>
         </div>
       </div>

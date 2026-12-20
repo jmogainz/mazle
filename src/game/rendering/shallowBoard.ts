@@ -9,6 +9,8 @@ export interface BoardGraphics {
   lineTo(x: number, y: number): unknown;
   closePath(): unknown;
   fillPath(): unknown;
+  lineStyle(width: number, color: number, alpha: number): unknown;
+  strokePath(): unknown;
   fillPoints(points: Position[], closeShape?: boolean): unknown;
 }
 
@@ -114,7 +116,7 @@ export function visibleWallSides(surfaces: WallSurface[], camera: RoomCamera): P
 
 export function insetWallFaceColor(surface: number, a: Position, b: Position): number {
   const horizontal = Math.abs(b.x - a.x) / Math.hypot(b.x - a.x, b.y - a.y);
-  const light = 0.58 + 0.2 * horizontal;
+  const light = 0.44 + 0.18 * horizontal;
   return [16, 8, 0].reduce((color, shift) => color | Math.round(((surface >> shift) & 255) * light) << shift, 0);
 }
 
@@ -162,14 +164,27 @@ export function drawShallowBoard(g: BoardGraphics, puzzle: PuzzleData, origin: P
     if (layer === 'shadow') return;
   }
   const lightInset = screenSurface !== undefined && [16, 8, 0].reduce((sum, shift) => sum + ((screenSurface >> shift) & 255), 0) > 384;
+  const wallFace = screenSurface ?? material(ROOM_MATERIALS.wall);
   const sides = visibleWallSides(surfaces, camera).map(points => ({
     points,
-    color: lightInset ? insetWallFaceColor(screenSurface!, points[0], points[1]) : material(ROOM_MATERIALS.side),
+    color: lightInset ? insetWallFaceColor(wallFace, points[0], points[1]) : material(ROOM_MATERIALS.side),
   }));
   for (const color of [...new Set(sides.map(side => side.color))].sort((a, b) => a - b)) {
     fill(sides.filter(side => side.color >= color).map(side => side.points), color);
   }
   // The oppositely wound inner contours retain floor holes in Canvas. All
   // equal-height tops occlude sides, including disconnected wall components.
-  fill(surfaces.map(surface => surface.top), screenSurface ?? material(ROOM_MATERIALS.wall));
+  fill(surfaces.map(surface => surface.top), wallFace);
+  if (lightInset) {
+    // Keep the outer rim open where the projected walls meet the page.
+    g.lineStyle(0.72 * s, 0x645f50, 0.58);
+    for (const { top } of surfaces) {
+      if (top.some(p => p.x < 0 || p.y < 0 || p.x > width || p.y > height)) continue;
+      g.beginPath();
+      g.moveTo(origin.x + top[0].x, origin.y + top[0].y);
+      for (const p of top.slice(1)) g.lineTo(origin.x + p.x, origin.y + p.y);
+      g.closePath();
+      g.strokePath();
+    }
+  }
 }

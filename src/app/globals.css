@@ -16,7 +16,7 @@
   --result-line: rgba(var(--color-text-rgb), .12);
 
   /* Color palette - Waffle/Wordle inspired light theme */
-  --color-background: #eee9de;
+  --color-background: #ffffff;
   --color-surface: #f3f3f3;
   --color-border: #d3d6da;
   --color-primary: #6aaa64;

@@ -116,7 +116,7 @@ export function visibleWallSides(surfaces: WallSurface[], camera: RoomCamera): P
 
 export function insetWallFaceColor(surface: number, a: Position, b: Position): number {
   const horizontal = Math.abs(b.x - a.x) / Math.hypot(b.x - a.x, b.y - a.y);
-  const light = 0.44 + 0.18 * horizontal;
+  const light = 0.53 + 0.15 * horizontal;
   return [16, 8, 0].reduce((color, shift) => color | Math.round(((surface >> shift) & 255) * light) << shift, 0);
 }
 

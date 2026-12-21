@@ -53,13 +53,13 @@
 /* Keep the ice underlay inside the outer wall when scaled to fractional pixels. */
 .board canvas:first-child { clip-path: inset(1px); }
 .board .walls { position: absolute; inset: 0; }
-.board .goal,
-.board .player, .board button {
+.board .goal, .board button {
   position: absolute;
   translate: -50% -50%;
   min-height: 0;
 }
 .board .goal, .board .player { width: calc(100% / 9); }
+.board .player { position: absolute; top: 0; left: 0; }
 .board button { width: 12.5%; padding: 0; aspect-ratio: 1; display: grid; place-items: center; }
 .finish { position: absolute; pointer-events: none; }
 .finish i { position: absolute; left: -1.5px; top: -4px; width: 3px; height: 8px; border-radius: 4px; background: #e8a81d; opacity: 0; }
@@ -83,9 +83,13 @@
 .card .extra, .note { color: var(--text-quiet); }
 @media (prefers-reduced-motion: no-preference) {
   .board:not(:has(.finish)) .goal { animation: goalSpin 2.4s ease-in-out infinite; }
-  .player { transition: left 230ms ease-out, top 230ms ease-out; }
-  .board:has(.finish) .player { transition: left 230ms ease-out, top 230ms ease-out, opacity 0s 230ms; }
-  .finish i { animation: ray 420ms ease-out 230ms; }
+  .player[data-slide='false'] { animation: respawn 160ms ease-out; }
+  .player[data-slide='true'] { transition: translate var(--slide-time) ease-out, opacity 0s var(--slide-time); }
+  .finish i { animation: ray 420ms ease-out var(--slide-time); }
+}
+@keyframes respawn {
+  from { scale: 0.65; opacity: 0.4; }
+  to { scale: 1; opacity: 1; }
 }
 @keyframes goalSpin {
   0%, 58.333% { rotate: 0deg; scale: 1; }

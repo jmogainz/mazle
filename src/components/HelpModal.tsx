@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import HelpMaze, { place } from './HelpMaze';
 import { TILE_FACE_LIFT } from '@/game/rendering/shallowBoard';
 import { GameMode, HINTS_ENABLED } from '@/game/types';
@@ -12,6 +12,8 @@ const keys: Record<string, Direction> = {
   w: 'up', a: 'left', s: 'down', d: 'right',
 };
 const directions = ['up', 'right', 'down', 'left'] as const;
+const SLIDE_MS = 230;
+const boardStyle = { '--slide-time': `${SLIDE_MS}ms` } as CSSProperties;
 const offsets = { up: -10, right: 1, down: 10, left: -1 };
 const labels = {
   up: 'Slide up ↑', right: 'Slide right →', down: 'Slide down ↓', left: 'Slide left ←',
@@ -31,7 +33,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
   const blockedUntil = useRef(0);
   const onCloseRef = useRef(onClose);
   const moveRef = useRef<(direction: Direction) => void>(() => {});
-  const [position, setPosition] = useState(start);
+  const [{ position, slide }, setPlayer] = useState({ position: start, slide: false });
   const [rules, setRules] = useState(false);
   const [message, setMessage] = useState('');
   const [hint, setHint] = useState(false);
@@ -71,10 +73,11 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     };
   }, []);
 
-  function jump(to: number) {
-    blockedUntil.current = 0;
+  // Only a legal move follows a corridor. Restarts and returns cancel any slide.
+  function placePlayer(to: number, slide = false) {
+    blockedUntil.current = slide ? performance.now() + SLIDE_MS : 0;
     touch.current = null;
-    setPosition(to);
+    setPlayer({ position: to, slide });
     setHint(false);
     setRules(false);
     setMessage('');
@@ -89,15 +92,14 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     }
     // The arrow buttons unmount on exit. Keep keyboard input in the lesson.
     if (position === arrow) heading.current?.focus({ preventScroll: true });
-    jump(next);
-    blockedUntil.current = performance.now() + 225;
+    placePlayer(next, true);
     if (position === arrow && next === 57) setMessage('You went backwards! Slide left to get back on the arrow.');
   }
   moveRef.current = move;
 
   function advance() {
-    if (rules || action === 'reset') return jump(start);
-    if (action === 'return') return jump(arrow);
+    if (rules || action === 'reset') return placePlayer(start);
+    if (action === 'return') return placePlayer(arrow);
     if (action === 'hint') {
       setHint(true);
       setMessage('The star is above you. Swipe up, even though the arrow points left.');
@@ -119,12 +121,12 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
       <div className={styles.card} onClick={e => e.stopPropagation()}>
       <div className={styles.content}>
         <div className={styles.heading}>
-          <button aria-label="Restart practice" onClick={() => jump(start)}>↺</button>
+          <button aria-label="Restart practice" onClick={() => placePlayer(start)}>↺</button>
           <h2 ref={heading} tabIndex={-1} id="help-title">How to play</h2>
           <button aria-label="Close" onClick={onClose}>×</button>
         </div>
         <p className={styles.controls}><strong>Reach the star in 4 moves</strong>Swipe or use the arrow keys or WASD.</p>
-        {!rules && <div className={styles.board}
+        {!rules && <div className={styles.board} style={boardStyle}
           onPointerDown={e => {
             if (!e.isPrimary || e.target !== e.currentTarget) return;
             touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -140,7 +142,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
               move(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up'));
             }
           }}>
-          <HelpMaze position={position} hint={hint} skinId={skinId} />
+          <HelpMaze position={position} slide={slide} hint={hint} skinId={skinId} />
           {position === arrow && directions.map((direction, i) => (
             <button key={direction} aria-label={'Move ' + direction} style={place(arrow + offsets[direction])}
               onClick={() => move(direction)}>
@@ -166,7 +168,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
           : 'In the archive, any route to the star wins. You can backtrack freely.'}</p>
         {!rules && <button className={styles.extra} onClick={() => {
           heading.current?.focus({ preventScroll: true });
-          if (solved) jump(arrow);
+          if (solved) placePlayer(arrow);
           else setRules(true);
         }}>
           {solved ? 'Try another exit' : 'Quick rules'}

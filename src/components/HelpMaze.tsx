@@ -7,7 +7,7 @@ import {
   characterColors, createOriginalCharacterCanvas, drawPlayerShadow, originalCharacterFrame, PENGUIN,
 } from '@/game/rendering/originalCharacter';
 import {
-  drawBoardFloor, drawShallowBoard, drawTintedCell, TILE_FACE_LIFT, watchBoardSurface,
+  drawBoardFloor, drawShallowBoard, drawTintedCell, ROOM_MATERIALS, TILE_FACE_LIFT, watchBoardSurface,
 } from '@/game/rendering/shallowBoard';
 import { getSkinById, isSkinDisabled } from '@/lib/skins';
 import { arrow, goal, lessonPoint, lessonPuzzle } from './helpContent';
@@ -31,25 +31,33 @@ function paintGoal(canvas: HTMLCanvasElement | null) {
   canvas.getContext('2d')?.drawImage(createBeveledStarCanvas(), offset, offset, GOAL_SIZE, GOAL_SIZE);
 }
 
-type HelpMazeProps = { position: number; hint: boolean; skinId?: string | null };
+type HelpMazeProps = { position: number; slide: boolean; hint: boolean; skinId?: string | null };
 
-export default function HelpMaze({ position, hint, skinId }: HelpMazeProps) {
+export default function HelpMaze({ position, slide, hint, skinId }: HelpMazeProps) {
   const floor = useRef<HTMLCanvasElement>(null);
   const walls = useRef<HTMLCanvasElement>(null);
   const player = useRef<HTMLCanvasElement>(null);
 
   useLayoutEffect(() => {
     const ctx = floor.current?.getContext('2d');
+    if (ctx) drawBoardFloor(canvasGraphics(ctx), lessonPuzzle, origin, TILE_SIZE, iceMovementConfig);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!hint) return;
+    const ctx = floor.current?.getContext('2d');
     if (!ctx) return;
+    // Paint and restore only the arrow and the ice leading to the goal.
     const g = canvasGraphics(ctx);
-    drawBoardFloor(g, lessonPuzzle, origin, TILE_SIZE, iceMovementConfig);
-    if (hint) {
-      const stop = lessonPoint(arrow);
+    const stop = lessonPoint(arrow);
+    function paintPath(arrowColor: number, iceColor: number) {
       for (let y = stop.y; y > lessonPuzzle.goal.y; y--) {
-        const color = y === stop.y ? COLORS.HINT_TILE_FACE : COLORS.HINT_PATH_FACE;
+        const color = y === stop.y ? arrowColor : iceColor;
         drawTintedCell(g, lessonPuzzle.tiles[y][stop.x], stop.x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, color, iceMovementConfig);
       }
     }
+    paintPath(COLORS.HINT_TILE_FACE, COLORS.HINT_PATH_FACE);
+    return () => paintPath(ROOM_MATERIALS.ledge, ROOM_MATERIALS.ice);
   }, [hint]);
 
   useLayoutEffect(() => {
@@ -83,14 +91,18 @@ export default function HelpMaze({ position, hint, skinId }: HelpMazeProps) {
     ctx.drawImage(sprite, -frame.width / 2, frame.y - frame.height / 2, frame.width, frame.height);
   }, [skinId]);
 
-  // Match GameScene depth order. Only the sprite layers move during a slide.
+  // The sprite is exactly one tile wide and tall, so translate in tile units.
+  const { x, y } = lessonPoint(position);
+  const translate = `${x * 100}% ${(y - TILE_FACE_LIFT / TILE_SIZE) * 100}%`;
+
+  // Match GameScene depth order. Keep the painted canvases mounted across moves.
   return (
     <>
       <canvas ref={floor} width={width} height={height} role="img"
         aria-label="Ice leads right, down to tan ground, then left to an arrow below the star." />
       <canvas ref={paintGoal} className={styles.goal} style={place(goal, TILE_FACE_LIFT)}
         width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />
-      <canvas ref={player} className={styles.player} style={place(position, TILE_FACE_LIFT)}
+      <canvas ref={player} className={styles.player} data-slide={slide} style={{ translate }}
         width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />
       <canvas ref={walls} className={styles.walls} width={width} height={height} aria-hidden="true" />
     </>

@@ -216,9 +216,10 @@ export default function HelpMaze({ position, motion, respawnKey, hint, skinId, o
           }
           active = true;
           const center = centerOf(position, metrics);
-          const start = performance.now();
+          let start: number | null = null;
           const tick = (now: number) => {
-            const t = Math.min((now - start) / RESPAWN_MS, 1);
+            if (start === null) start = now;
+            const t = Math.min(Math.max(0, now - start) / RESPAWN_MS, 1);
             const eased = quadOut(t);
             const scale = 0.65 + 0.35 * eased;
             const opacity = 0.4 + 0.6 * eased;
@@ -243,9 +244,10 @@ export default function HelpMaze({ position, motion, respawnKey, hint, skinId, o
         const center = centerOf(position, metrics);
         const base = { ...scaleRef.current };
         const target = getBumpScale(motion.direction);
-        const start = performance.now();
+        let start: number | null = null;
         const tick = (now: number) => {
-          const elapsed = now - start;
+          if (start === null) start = now;
+          const elapsed = Math.max(0, now - start);
           let sx = base.x;
           let sy = base.y;
           if (elapsed <= PLAYER_MOTION.bumpMs) {
@@ -284,16 +286,17 @@ export default function HelpMaze({ position, motion, respawnKey, hint, skinId, o
       }
       active = true;
       const startScale = { ...scaleRef.current };
-      const start = performance.now();
+      let start: number | null = null;
       let landed = false;
 
       const beginSettle = () => {
         scaleRef.current = { x: stretch.scaleY, y: stretch.scaleX };
         applyPlayer(canvas, metrics, endCenter.x, endCenter.y, scaleRef.current.x, scaleRef.current.y);
         land();
-        const settleStart = performance.now();
+        let settleStart: number | null = null;
         const settleTick = (now: number) => {
-          const t = Math.min((now - settleStart) / PLAYER_MOTION.settleMs, 1);
+          if (settleStart === null) settleStart = now;
+          const t = Math.min(Math.max(0, now - settleStart) / PLAYER_MOTION.settleMs, 1);
           const k = elasticOut(t);
           const sx = stretch.scaleY + (1 - stretch.scaleY) * k;
           const sy = stretch.scaleX + (1 - stretch.scaleX) * k;
@@ -311,7 +314,8 @@ export default function HelpMaze({ position, motion, respawnKey, hint, skinId, o
 
       const tick = (now: number) => {
         active = true;
-        const elapsed = now - start;
+        if (start === null) start = now;
+        const elapsed = Math.max(0, now - start);
         const t = Math.min(elapsed / duration, 1);
         const p = easeMove(t, motion.timing.ease);
         const cx = startCenter.x + (endCenter.x - startCenter.x) * p;

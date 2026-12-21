@@ -1,32 +1,10 @@
-/* Shimmer skeleton animation for loading states */
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-
-  100% {
-    background-position: 200% 0;
-  }
-}
-
 .skeleton {
-  background: linear-gradient(90deg,
-      var(--color-surface) 25%,
-      rgba(255, 255, 255, 0.15) 50%,
-      var(--color-surface) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
-  border-radius: 4px;
+  composes: skeleton from './Skeleton.module.css';
   color: transparent !important;
 }
 
 .skeletonLife {
-  background: linear-gradient(90deg,
-      var(--color-surface) 25%,
-      rgba(255, 255, 255, 0.15) 50%,
-      var(--color-surface) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
+  composes: skeleton from './Skeleton.module.css';
   transform: scale(1);
   /* Match .lifeActive to prevent layout shift */
 }
@@ -463,6 +441,21 @@
     font-size: calc(0.55rem * var(--ui-scale));
     max-width: 130px;
   }
+}
+
+/* Fit the review hint between Archive history and lives, even on narrow screens. */
+[data-archive-play] .livesTooltip {
+  bottom: calc(100% + 6px);
+  left: 0;
+  transform: none;
+  animation: none;
+  max-width: none;
+  padding: 2px 6px;
+  font-size: 0.625rem;
+}
+
+[data-archive-play] .livesTooltip::after {
+  left: calc(35px * var(--ui-scale));
 }
 
 /* --- FOOTER VARIANT (Moves Remaining) --- */

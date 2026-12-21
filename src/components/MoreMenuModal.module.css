@@ -104,3 +104,8 @@
   .menuItem { transition: none; }
   .menuItem:active { transform: none; }
 }
+
+:global([data-theme='dark']) .dropdown {
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-border), 0 8px 26px rgb(0 0 0 / 45%);
+}

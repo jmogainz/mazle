@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { resolveMeIdentity } from '@/lib/server/identity';
 import { setGuestIdCookie } from '@/lib/server/cookies';
 import { jsonError, readJsonBody } from '@/lib/server/responses';
-import { coerceThemePreference, updateUserSettings } from '@/lib/server/account';
+import { coerceArchiveViewMode, coerceThemePreference, updateUserSettings } from '@/lib/server/account';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -10,6 +10,7 @@ export const runtime = 'nodejs';
 type Body = {
   theme?: unknown;
   leaderboardAutoSubmit?: unknown;
+  archiveViewMode?: unknown;
 };
 
 export async function PATCH(request: Request) {
@@ -36,10 +37,16 @@ export async function PATCH(request: Request) {
     return jsonError(400, 'INVALID_AUTOSUBMIT', 'leaderboardAutoSubmit must be a boolean.');
   }
 
+  const archiveViewMode = body.archiveViewMode != null ? coerceArchiveViewMode(body.archiveViewMode) : null;
+  if (body.archiveViewMode != null && archiveViewMode == null) {
+    return jsonError(400, 'INVALID_ARCHIVE_VIEW_MODE', 'archiveViewMode must be one of: calendar, list.');
+  }
+
   try {
     const settings = await updateUserSettings(me.userId, {
       theme: theme ?? undefined,
       leaderboardAutoSubmit: leaderboardAutoSubmit ?? undefined,
+      archiveViewMode: archiveViewMode ?? undefined,
     });
 
     const res = NextResponse.json({ ok: true, settings }, { headers: { 'Cache-Control': 'no-store' } });

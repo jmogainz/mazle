@@ -129,6 +129,15 @@ export interface TrailResult {
   leaderboardRanks?: TrailLeaderboardRanks;
 }
 
+export interface FirstScoreSnapshot {
+  completed: boolean;
+  timeMs: number | null;
+  attemptsUsed?: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
+}
+
 export interface DailyStats {
   date: string;
   mode?: GameMode;  // Missing on legacy entries => 'classic'
@@ -143,6 +152,7 @@ export interface DailyStats {
   seed?: string;
   failed?: boolean;  // Track if player ran out of lives
   attemptsUsed?: number;  // 1-5, how many attempts used (including final)
+  firstResult?: FirstScoreSnapshot;
   leaderboardRank?: number; // 1 = best (only present if submitted)
   leaderboardRanks?: TrailLeaderboardRanks;
   attempts?: {

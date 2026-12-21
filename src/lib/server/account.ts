@@ -1,4 +1,5 @@
 import { addDays } from '@/lib/date';
+import { isArchiveDate } from '@/lib/archive';
 import { getNewYorkDateString, LAUNCH_DATE_NY } from '@/game/puzzleGenerator';
 import { RECENT_PUZZLE_DAYS } from '@/constants';
 import { ensureDbSchema, getDbPool } from './db';
@@ -6,6 +7,7 @@ import { getGuestProfile } from './guestStore';
 import { getExpectedParForDate } from './puzzles';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type ArchiveViewMode = 'calendar' | 'list';
 
 export type UserProfile = {
   characterId: string;
@@ -15,6 +17,7 @@ export type UserProfile = {
 export type UserSettings = {
   theme: ThemePreference;
   leaderboardAutoSubmit: boolean;
+  archiveViewMode: ArchiveViewMode;
 };
 
 export type ResultMode = 'classic' | 'trail';
@@ -47,6 +50,15 @@ export type AttemptPayload = {
   path?: AttemptPosition[];
 };
 
+export type FirstScoreSnapshot = {
+  completed: boolean;
+  timeMs: number | null;
+  attemptsUsed?: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
+};
+
 export type RecordedResult = {
   date: string;
   mode: ResultMode;
@@ -59,6 +71,7 @@ export type RecordedResult = {
   attemptScores: number[] | null;
   attempts: AttemptPayload[] | null;
   isRecent: boolean;
+  firstResult?: FirstScoreSnapshot | null;
 };
 
 export const TRAIL_MAX_ACTIVE_TIME_MS = 6 * 60 * 60 * 1000;
@@ -262,6 +275,15 @@ export function coerceThemePreference(value: unknown): ThemePreference | null {
   return null;
 }
 
+export function coerceArchiveViewMode(value: unknown): ArchiveViewMode | null {
+  if (value === 'calendar' || value === 'list') return value;
+  return null;
+}
+
+function isUndefinedColumnError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { code?: unknown }).code === '42703';
+}
+
 export async function ensureUserProfile(userId: string): Promise<UserProfile> {
   await ensureDbSchema();
   const pool = getDbPool();
@@ -279,45 +301,79 @@ export async function ensureUserProfile(userId: string): Promise<UserProfile> {
 
 export async function ensureUserSettings(
   userId: string,
-  defaults?: Partial<{ theme: ThemePreference; leaderboardAutoSubmit: boolean }>
+  defaults?: Partial<{ theme: ThemePreference; leaderboardAutoSubmit: boolean; archiveViewMode: ArchiveViewMode }>
 ): Promise<UserSettings> {
   await ensureDbSchema();
   const pool = getDbPool();
   const initTheme = defaults?.theme ?? 'light';
   const initAutoSubmit = defaults?.leaderboardAutoSubmit ?? true;
-  await pool.query(
-    'insert into user_settings (user_id, theme, leaderboard_auto_submit) values ($1, $2, $3) on conflict do nothing',
-    [userId, initTheme, initAutoSubmit]
-  );
-  const res = await pool.query<{ theme: string; leaderboard_auto_submit: boolean }>(
-    'select theme, leaderboard_auto_submit from user_settings where user_id=$1',
-    [userId]
-  );
-  const row = res.rows[0];
-  const theme = coerceThemePreference(row?.theme) ?? 'light';
-  return {
-    theme,
-    leaderboardAutoSubmit: row?.leaderboard_auto_submit ?? true,
-  };
+  const initArchiveViewMode = defaults?.archiveViewMode ?? 'calendar';
+  try {
+    await pool.query(
+      'insert into user_settings (user_id, theme, leaderboard_auto_submit, archive_view_mode) values ($1, $2, $3, $4) on conflict do nothing',
+      [userId, initTheme, initAutoSubmit, initArchiveViewMode]
+    );
+    const res = await pool.query<{ theme: string; leaderboard_auto_submit: boolean; archive_view_mode: string | null }>(
+      'select theme, leaderboard_auto_submit, archive_view_mode from user_settings where user_id=$1',
+      [userId]
+    );
+    const row = res.rows[0];
+    return {
+      theme: coerceThemePreference(row?.theme) ?? 'light',
+      leaderboardAutoSubmit: row?.leaderboard_auto_submit ?? true,
+      archiveViewMode: coerceArchiveViewMode(row?.archive_view_mode) ?? 'calendar',
+    };
+  } catch (err) {
+    if (!isUndefinedColumnError(err)) throw err;
+    await pool.query(
+      'insert into user_settings (user_id, theme, leaderboard_auto_submit) values ($1, $2, $3) on conflict do nothing',
+      [userId, initTheme, initAutoSubmit]
+    );
+    const res = await pool.query<{ theme: string; leaderboard_auto_submit: boolean }>(
+      'select theme, leaderboard_auto_submit from user_settings where user_id=$1',
+      [userId]
+    );
+    const row = res.rows[0];
+    return {
+      theme: coerceThemePreference(row?.theme) ?? 'light',
+      leaderboardAutoSubmit: row?.leaderboard_auto_submit ?? true,
+      archiveViewMode: 'calendar',
+    };
+  }
 }
 
 export async function updateUserSettings(
   userId: string,
-  patch: Partial<{ theme: ThemePreference; leaderboardAutoSubmit: boolean }>
+  patch: Partial<{ theme: ThemePreference; leaderboardAutoSubmit: boolean; archiveViewMode: ArchiveViewMode }>
 ): Promise<UserSettings> {
   await ensureDbSchema();
   const pool = getDbPool();
   await pool.query('insert into user_settings (user_id) values ($1) on conflict do nothing', [userId]);
 
-  if (patch.theme != null || patch.leaderboardAutoSubmit != null) {
-    await pool.query(
-      `update user_settings
-       set theme=coalesce($2, theme),
-           leaderboard_auto_submit=coalesce($3, leaderboard_auto_submit),
-           updated_at=now()
-       where user_id=$1`,
-      [userId, patch.theme ?? null, patch.leaderboardAutoSubmit ?? null]
-    );
+  if (patch.theme != null || patch.leaderboardAutoSubmit != null || patch.archiveViewMode != null) {
+    try {
+      await pool.query(
+        `update user_settings
+         set theme=coalesce($2, theme),
+             leaderboard_auto_submit=coalesce($3, leaderboard_auto_submit),
+             archive_view_mode=coalesce($4, archive_view_mode),
+             updated_at=now()
+         where user_id=$1`,
+        [userId, patch.theme ?? null, patch.leaderboardAutoSubmit ?? null, patch.archiveViewMode ?? null]
+      );
+    } catch (err) {
+      if (!isUndefinedColumnError(err)) throw err;
+      if (patch.theme != null || patch.leaderboardAutoSubmit != null) {
+        await pool.query(
+          `update user_settings
+           set theme=coalesce($2, theme),
+               leaderboard_auto_submit=coalesce($3, leaderboard_auto_submit),
+               updated_at=now()
+           where user_id=$1`,
+          [userId, patch.theme ?? null, patch.leaderboardAutoSubmit ?? null]
+        );
+      }
+    }
   }
 
   return ensureUserSettings(userId);
@@ -417,6 +473,74 @@ async function assertTrailMatchesPuzzle(
   }
 }
 
+function hasGenuineRowEvidence(row: {
+  mode: string;
+  completed: boolean;
+  time_ms: number | null;
+  attempts_used: number | null;
+  attempt_scores?: unknown;
+  attempts_json?: unknown;
+  move_count: number | null;
+}): boolean {
+  if (row.mode === 'trail') {
+    return row.completed === true && typeof row.move_count === 'number' && row.move_count > 0;
+  }
+  if (row.completed === true) return true;
+  if (typeof row.attempts_used === 'number' && row.attempts_used > 0) return true;
+  if (typeof row.time_ms === 'number' && row.time_ms > 0) return true;
+  if ((coerceAttemptScores(row.attempt_scores)?.length ?? 0) > 0) return true;
+  if ((coerceAttempts(row.attempts_json)?.length ?? 0) > 0) return true;
+  return false;
+}
+
+function coerceFirstResult(value: unknown, mode: ResultMode): FirstScoreSnapshot | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.completed !== 'boolean') return null;
+  const toNum = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
+  const snap: FirstScoreSnapshot = {
+    completed: raw.completed,
+    timeMs: toNum(raw.timeMs),
+    attemptsUsed: toNum(raw.attemptsUsed),
+    moveCount: toNum(raw.moveCount),
+    par: toNum(raw.par),
+    cleanPar: typeof raw.cleanPar === 'boolean' ? raw.cleanPar : null,
+  };
+  if (mode === 'trail') {
+    return snap.completed === true && (snap.moveCount ?? 0) > 0 ? snap : null;
+  }
+  if (snap.completed === true || (snap.attemptsUsed ?? 0) > 0 || (snap.timeMs ?? 0) > 0) {
+    return snap;
+  }
+  return null;
+}
+
+function buildFirstResultFromRow(row: {
+  mode: string;
+  completed: boolean;
+  time_ms: number | null;
+  attempts_used: number | null;
+  attempt_scores?: unknown;
+  attempts_json?: unknown;
+  move_count: number | null;
+  par: number | null;
+  clean_par: boolean | null;
+}): FirstScoreSnapshot | null {
+  if (!hasGenuineRowEvidence(row)) return null;
+  const isTrail = row.mode === 'trail';
+  return {
+    completed: isTrail ? true : row.completed,
+    timeMs: row.time_ms,
+    attemptsUsed: isTrail ? null : row.attempts_used,
+    moveCount: isTrail ? row.move_count : null,
+    par: isTrail ? row.par : null,
+    cleanPar: isTrail
+      ? (row.clean_par ?? (row.move_count != null && row.par != null ? row.move_count === row.par : null))
+      : null,
+  };
+}
+
 function mapRecordedResult(row: {
   date: string;
   mode: string;
@@ -429,6 +553,7 @@ function mapRecordedResult(row: {
   par: number | null;
   clean_par: boolean | null;
   is_recent: boolean;
+  first_result?: unknown;
 }): RecordedResult {
   const mode: ResultMode = row.mode === 'trail' ? 'trail' : 'classic';
   return {
@@ -443,10 +568,35 @@ function mapRecordedResult(row: {
     attemptScores: coerceAttemptScores(row.attempt_scores),
     attempts: coerceAttempts(row.attempts_json),
     isRecent: !!row.is_recent,
+    firstResult: coerceFirstResult(row.first_result, mode) ?? buildFirstResultFromRow(row),
   };
 }
 
 const RESULT_SELECT_COLUMNS = `to_char(date, 'YYYY-MM-DD') as date, mode, completed, time_ms, attempts_used, attempt_scores, attempts_json, move_count, par, clean_par, is_recent`;
+const RESULT_SELECT_COLUMNS_WITH_FIRST = `${RESULT_SELECT_COLUMNS}, first_result`;
+
+async function selectRecordedResult(
+  pool: ReturnType<typeof getDbPool>,
+  whereSql: string,
+  params: unknown[]
+): Promise<RecordedResult | null> {
+  try {
+    const res = await pool.query<Parameters<typeof mapRecordedResult>[0]>(
+      `select ${RESULT_SELECT_COLUMNS_WITH_FIRST} from daily_results ${whereSql}`,
+      params
+    );
+    const row = res.rows[0];
+    return row ? mapRecordedResult(row) : null;
+  } catch (err) {
+    if (!isUndefinedColumnError(err)) throw err;
+    const res = await pool.query<Parameters<typeof mapRecordedResult>[0]>(
+      `select ${RESULT_SELECT_COLUMNS} from daily_results ${whereSql}`,
+      params
+    );
+    const row = res.rows[0];
+    return row ? mapRecordedResult(row) : null;
+  }
+}
 
 export async function recordDailyResult(
   userId: string,
@@ -629,6 +779,245 @@ export async function recordRecentResult(
   return { created, result: mapRecordedResult(row) };
 }
 
+export async function recordArchiveBestResult(
+  userId: string,
+  input: {
+    date: string;
+    mode?: ResultMode;
+    completed?: boolean;
+    timeMs: number | null;
+    activeTimeMs?: number | null;
+    moveCount?: number | null;
+    par?: number | null;
+    optimalMoves?: number | null;
+    attemptsUsed?: number | null;
+    attemptScores?: number[] | null;
+    attempts?: AttemptPayload[] | null;
+  }
+): Promise<{ created: boolean; result: RecordedResult }> {
+  const today = getNewYorkDateString();
+  if (!isArchiveDate(input.date) || input.date < LAUNCH_DATE_NY || input.date >= today) {
+    throw new Error('DATE_NOT_ALLOWED');
+  }
+
+  const mode: ResultMode = input.mode ?? 'classic';
+  await ensureDbSchema();
+  const pool = getDbPool();
+
+  if (mode === 'trail') {
+    const parsed = parseTrailResultPayload({ ...input, completed: true });
+    if (!parsed.ok) {
+      throw new Error(parsed.code);
+    }
+    await assertTrailMatchesPuzzle(input.date, parsed);
+
+    const firstSnapshot: FirstScoreSnapshot = {
+      completed: true,
+      timeMs: parsed.timeMs,
+      attemptsUsed: null,
+      moveCount: parsed.moveCount,
+      par: parsed.par,
+      cleanPar: parsed.cleanPar,
+    };
+    const firstSnapshotJson = JSON.stringify(firstSnapshot);
+
+    let created = false;
+    try {
+      const upsertRes = await pool.query<{ inserted: boolean }>(
+        `insert into daily_results
+           (user_id, date, completed, time_ms, attempts_used, attempt_scores, attempts_json, is_recent, mode, move_count, par, clean_par, first_result)
+         values ($1, $2::date, true, $3, null, null, null, true, 'trail', $4, $5, $6, $7::jsonb)
+         on conflict (user_id, date, mode) do update
+           set first_result = coalesce(
+                 daily_results.first_result,
+                 jsonb_build_object(
+                   'completed', daily_results.completed,
+                   'timeMs', daily_results.time_ms,
+                   'attemptsUsed', daily_results.attempts_used,
+                   'moveCount', daily_results.move_count,
+                   'par', daily_results.par,
+                   'cleanPar', daily_results.clean_par
+                 )
+               ),
+               move_count = excluded.move_count,
+               time_ms = excluded.time_ms,
+               clean_par = excluded.clean_par,
+               par = excluded.par
+           where daily_results.is_recent = true
+             and (
+               daily_results.move_count is null
+               or excluded.move_count < daily_results.move_count
+               or (
+                 excluded.move_count = daily_results.move_count
+                 and (daily_results.time_ms is null or excluded.time_ms < daily_results.time_ms)
+               )
+             )
+         returning (xmax = 0) as inserted`,
+        [userId, input.date, parsed.timeMs, parsed.moveCount, parsed.par, parsed.cleanPar, firstSnapshotJson]
+      );
+      created = upsertRes.rows[0]?.inserted ?? false;
+    } catch (err) {
+      if (!isUndefinedColumnError(err)) throw err;
+      const upsertRes = await pool.query<{ inserted: boolean }>(
+        `insert into daily_results
+           (user_id, date, completed, time_ms, attempts_used, attempt_scores, attempts_json, is_recent, mode, move_count, par, clean_par)
+         values ($1, $2::date, true, $3, null, null, null, true, 'trail', $4, $5, $6)
+         on conflict (user_id, date, mode) do update
+           set move_count = excluded.move_count,
+               time_ms = excluded.time_ms,
+               clean_par = excluded.clean_par,
+               par = excluded.par
+           where daily_results.is_recent = true
+             and (
+               daily_results.move_count is null
+               or excluded.move_count < daily_results.move_count
+               or (
+                 excluded.move_count = daily_results.move_count
+                 and (daily_results.time_ms is null or excluded.time_ms < daily_results.time_ms)
+               )
+             )
+         returning (xmax = 0) as inserted`,
+        [userId, input.date, parsed.timeMs, parsed.moveCount, parsed.par, parsed.cleanPar]
+      );
+      created = upsertRes.rows[0]?.inserted ?? false;
+    }
+
+    const recorded = await selectRecordedResult(
+      pool,
+      `where user_id=$1 and date=$2::date and mode='trail'`,
+      [userId, input.date]
+    );
+    if (!recorded) {
+      throw new Error('RESULT_NOT_FOUND');
+    }
+    return { created, result: recorded };
+  }
+
+  const completed = !!input.completed;
+  const attemptScores = coerceAttemptScores(input.attemptScores);
+  const normalizedAttempts = coerceAttempts(input.attempts);
+  const derivedScores = attemptScores ?? (normalizedAttempts ? deriveAttemptScores(normalizedAttempts) : null);
+  const attemptScoresPayload = derivedScores ? JSON.stringify(derivedScores) : null;
+  const attemptsPayload = normalizedAttempts ? JSON.stringify(normalizedAttempts) : null;
+  const firstSnapshot: FirstScoreSnapshot = {
+    completed,
+    timeMs: input.timeMs,
+    attemptsUsed: input.attemptsUsed ?? null,
+    moveCount: null,
+    par: null,
+    cleanPar: null,
+  };
+  const firstSnapshotJson = JSON.stringify(firstSnapshot);
+
+  let created = false;
+  try {
+    const upsertRes = await pool.query<{ inserted: boolean }>(
+      `insert into daily_results (user_id, date, completed, time_ms, attempts_used, attempt_scores, attempts_json, is_recent, mode, first_result)
+       values ($1, $2::date, $3, $4, $5, $6::jsonb, $7::jsonb, true, 'classic', $8::jsonb)
+       on conflict (user_id, date, mode) do update
+         set first_result = coalesce(
+               daily_results.first_result,
+               case
+                 when daily_results.completed = true
+                   or (daily_results.attempts_used is not null and daily_results.attempts_used > 0)
+                   or (daily_results.time_ms is not null and daily_results.time_ms > 0)
+                 then jsonb_build_object(
+                   'completed', daily_results.completed,
+                   'timeMs', daily_results.time_ms,
+                   'attemptsUsed', daily_results.attempts_used,
+                   'moveCount', daily_results.move_count,
+                   'par', daily_results.par,
+                   'cleanPar', daily_results.clean_par
+                 )
+                 else excluded.first_result
+               end
+             ),
+             completed = excluded.completed,
+             time_ms = excluded.time_ms,
+             attempts_used = excluded.attempts_used,
+             attempt_scores = excluded.attempt_scores,
+             attempts_json = excluded.attempts_json
+         where daily_results.is_recent = true
+           and (
+             (daily_results.completed = false and daily_results.attempts_used is null and daily_results.time_ms is null)
+             or (excluded.completed = true and daily_results.completed = false)
+             or (
+               excluded.completed = true
+               and daily_results.completed = true
+               and (
+                 daily_results.attempts_used is null
+                 or (
+                   excluded.attempts_used is not null
+                   and (
+                     excluded.attempts_used < daily_results.attempts_used
+                     or (
+                       excluded.attempts_used = daily_results.attempts_used
+                       and (
+                         daily_results.time_ms is null
+                         or (excluded.time_ms is not null and excluded.time_ms < daily_results.time_ms)
+                       )
+                     )
+                   )
+                 )
+               )
+             )
+           )
+       returning (xmax = 0) as inserted`,
+      [userId, input.date, completed, input.timeMs, input.attemptsUsed ?? null, attemptScoresPayload, attemptsPayload, firstSnapshotJson]
+    );
+    created = upsertRes.rows[0]?.inserted ?? false;
+  } catch (err) {
+    if (!isUndefinedColumnError(err)) throw err;
+    const upsertRes = await pool.query<{ inserted: boolean }>(
+      `insert into daily_results (user_id, date, completed, time_ms, attempts_used, attempt_scores, attempts_json, is_recent, mode)
+       values ($1, $2::date, $3, $4, $5, $6::jsonb, $7::jsonb, true, 'classic')
+       on conflict (user_id, date, mode) do update
+         set completed = excluded.completed,
+             time_ms = excluded.time_ms,
+             attempts_used = excluded.attempts_used,
+             attempt_scores = excluded.attempt_scores,
+             attempts_json = excluded.attempts_json
+         where daily_results.is_recent = true
+           and (
+             (excluded.completed = true and daily_results.completed = false)
+             or (
+               excluded.completed = true
+               and daily_results.completed = true
+               and (
+                 daily_results.attempts_used is null
+                 or (
+                   excluded.attempts_used is not null
+                   and (
+                     excluded.attempts_used < daily_results.attempts_used
+                     or (
+                       excluded.attempts_used = daily_results.attempts_used
+                       and (
+                         daily_results.time_ms is null
+                         or (excluded.time_ms is not null and excluded.time_ms < daily_results.time_ms)
+                       )
+                     )
+                   )
+                 )
+               )
+             )
+           )
+       returning (xmax = 0) as inserted`,
+      [userId, input.date, completed, input.timeMs, input.attemptsUsed ?? null, attemptScoresPayload, attemptsPayload]
+    );
+    created = upsertRes.rows[0]?.inserted ?? false;
+  }
+
+  const recorded = await selectRecordedResult(
+    pool,
+    `where user_id=$1 and date=$2::date and mode='classic'`,
+    [userId, input.date]
+  );
+  if (!recorded) {
+    throw new Error('RESULT_NOT_FOUND');
+  }
+  return { created, result: recorded };
+}
+
 export async function recordGuestDailyResult(
   guestId: string,
   input: {
@@ -706,15 +1095,13 @@ export async function getDailyResultForUser(
 ): Promise<RecordedResult | null> {
   await ensureDbSchema();
   const pool = getDbPool();
-  const res = await pool.query<Parameters<typeof mapRecordedResult>[0]>(
-    `select ${RESULT_SELECT_COLUMNS}
-     from daily_results
-     where user_id=$1 and date=$2::date and is_recent = false and mode=$3`,
+  const recorded = await selectRecordedResult(
+    pool,
+    `where user_id=$1 and date=$2::date and is_recent = false and mode=$3`,
     [userId, date, mode]
   );
-  const row = res.rows[0];
-  if (!row) return null;
-  return { ...mapRecordedResult(row), isRecent: false };
+  if (!recorded) return null;
+  return { ...recorded, isRecent: false };
 }
 
 export async function getAllDailyResultsForUser(
@@ -731,6 +1118,7 @@ export async function getAllDailyResultsForUser(
   moveCount: number | null;
   par: number | null;
   cleanPar: boolean | null;
+  firstResult?: FirstScoreSnapshot | null;
 }>> {
   await ensureDbSchema();
   const pool = getDbPool();
@@ -740,7 +1128,7 @@ export async function getAllDailyResultsForUser(
     params.push(mode);
     modeClause = ' and mode=$2';
   }
-  const res = await pool.query<{
+  let rows: Array<{
     date: string;
     mode: string;
     completed: boolean;
@@ -751,25 +1139,44 @@ export async function getAllDailyResultsForUser(
     move_count: number | null;
     par: number | null;
     clean_par: boolean | null;
-  }>(
-    `select to_char(date, 'YYYY-MM-DD') as date, mode, completed, time_ms, attempts_used, attempt_scores, is_recent, move_count, par, clean_par
-     from daily_results
-     where user_id=$1${modeClause}
-     order by date asc, mode asc`,
-    params
-  );
-  return res.rows.map((row) => ({
-    date: row.date,
-    mode: row.mode === 'trail' ? 'trail' : 'classic',
-    completed: row.completed,
-    timeMs: row.time_ms,
-    attemptsUsed: row.attempts_used,
-    attemptScores: coerceAttemptScores(row.attempt_scores),
-    isRecent: !!row.is_recent,
-    moveCount: row.move_count,
-    par: row.par,
-    cleanPar: row.clean_par,
-  }));
+    first_result?: unknown;
+  }>;
+  try {
+    const res = await pool.query<typeof rows[number]>(
+      `select to_char(date, 'YYYY-MM-DD') as date, mode, completed, time_ms, attempts_used, attempt_scores, is_recent, move_count, par, clean_par, first_result
+       from daily_results
+       where user_id=$1${modeClause}
+       order by date asc, mode asc`,
+      params
+    );
+    rows = res.rows;
+  } catch (err) {
+    if (!isUndefinedColumnError(err)) throw err;
+    const res = await pool.query<typeof rows[number]>(
+      `select to_char(date, 'YYYY-MM-DD') as date, mode, completed, time_ms, attempts_used, attempt_scores, is_recent, move_count, par, clean_par
+       from daily_results
+       where user_id=$1${modeClause}
+       order by date asc, mode asc`,
+      params
+    );
+    rows = res.rows;
+  }
+  return rows.map((row) => {
+    const rowMode: ResultMode = row.mode === 'trail' ? 'trail' : 'classic';
+    return {
+      date: row.date,
+      mode: rowMode,
+      completed: row.completed,
+      timeMs: row.time_ms,
+      attemptsUsed: row.attempts_used,
+      attemptScores: coerceAttemptScores(row.attempt_scores),
+      isRecent: !!row.is_recent,
+      moveCount: row.move_count,
+      par: row.par,
+      cleanPar: row.clean_par,
+      firstResult: coerceFirstResult(row.first_result, rowMode) ?? buildFirstResultFromRow(row),
+    };
+  });
 }
 
 export async function getDailyResultForGuest(

@@ -1,4 +1,4 @@
-import { PlayerStats, DailyStats, PuzzleData, TileType, Position, GameMode, TrailResult, TrailLeaderboardRanks } from '@/game/types';
+import { PlayerStats, DailyStats, FirstScoreSnapshot, PuzzleData, TileType, Position, GameMode, TrailResult, TrailLeaderboardRanks } from '@/game/types';
 import { addDays } from '@/lib/date';
 import { getPuzzleNumberFromNyDateString, LAUNCH_DATE_NY } from '@/game/puzzleGenerator';
 import { DEFAULT_LIVES, RECENT_PUZZLE_DAYS } from '@/constants/game';
@@ -14,6 +14,8 @@ const GUEST_NAME_KEY = 'mazle_guest_display_name_v1';
 const STORAGE_SCOPE_KEY = 'mazle_storage_scope_v1';
 const STORAGE_SCOPE_CHANGED_EVENT = 'mazle_storage_scope_changed_v1';
 const RECENT_PUZZLES_KEY = 'mazle_recent_puzzles_v1';
+const ARCHIVE_VIEW_MODE_SCOPED_KEY = 'mazle_archive_view_mode_v2';
+const LEGACY_ARCHIVE_VIEW_MODE_KEY = 'mazle_archive_view_mode_v1';
 const DEFAULT_SCOPE = 'guest';
 
 export type StorageScope = string;
@@ -722,6 +724,244 @@ export function saveHistoricalResult(result: DailyStats, scope?: StorageScope): 
     savePlayerStats(recomputeStatsFromHistory(history), scope);
   } catch {
     console.error('Failed to save historical result');
+  }
+}
+
+export function getArchiveViewMode(scope?: StorageScope): 'calendar' | 'list' {
+  if (typeof window === 'undefined') return 'calendar';
+  try {
+    const stored = readScopedJson<string>(ARCHIVE_VIEW_MODE_SCOPED_KEY, scope);
+    if (stored === 'calendar' || stored === 'list') return stored;
+    const legacy = localStorage.getItem(LEGACY_ARCHIVE_VIEW_MODE_KEY);
+    if (legacy === 'calendar' || legacy === 'list') {
+      writeScopedJson(ARCHIVE_VIEW_MODE_SCOPED_KEY, legacy, scope);
+      return legacy;
+    }
+  } catch {
+    // ignore
+  }
+  return 'calendar';
+}
+
+export function setArchiveViewMode(mode: 'calendar' | 'list', scope?: StorageScope): void {
+  if (typeof window === 'undefined') return;
+  try {
+    writeScopedJson(ARCHIVE_VIEW_MODE_SCOPED_KEY, mode, scope);
+  } catch {
+    // ignore
+  }
+}
+
+export function isBetterTrailBest(
+  candidate: { moveCount: number; timeMs: number },
+  existing: { moveCount?: number | null; timeMs?: number | null }
+): boolean {
+  const existingMoves = typeof existing.moveCount === 'number' && existing.moveCount > 0 ? existing.moveCount : null;
+  if (existingMoves === null) return true;
+  if (candidate.moveCount < existingMoves) return true;
+  if (candidate.moveCount > existingMoves) return false;
+  const existingTime = typeof existing.timeMs === 'number' && existing.timeMs >= 0 ? existing.timeMs : null;
+  if (existingTime === null) return true;
+  return candidate.timeMs < existingTime;
+}
+
+export function isBetterClassicBest(
+  candidate: { completed: boolean; attemptsUsed?: number | null; timeMs?: number | null },
+  existing: { completed?: boolean; attemptsUsed?: number | null; timeMs?: number | null }
+): boolean {
+  if (candidate.completed && !existing.completed) return true;
+  if (!candidate.completed && existing.completed) return false;
+  if (!candidate.completed && !existing.completed) return false;
+  const candAttempts = typeof candidate.attemptsUsed === 'number' && candidate.attemptsUsed > 0 ? candidate.attemptsUsed : null;
+  const existingAttempts = typeof existing.attemptsUsed === 'number' && existing.attemptsUsed > 0 ? existing.attemptsUsed : null;
+  if (candAttempts !== null && existingAttempts !== null) {
+    if (candAttempts < existingAttempts) return true;
+    if (candAttempts > existingAttempts) return false;
+  } else if (candAttempts !== null && existingAttempts === null) {
+    return true;
+  } else if (candAttempts === null && existingAttempts !== null) {
+    return false;
+  }
+  const candTime = typeof candidate.timeMs === 'number' && candidate.timeMs > 0 ? candidate.timeMs : null;
+  const existingTime = typeof existing.timeMs === 'number' && existing.timeMs > 0 ? existing.timeMs : null;
+  if (candTime !== null && existingTime !== null) {
+    return candTime < existingTime;
+  }
+  return candTime !== null && existingTime === null;
+}
+
+function isGenuineFirstScoreSnapshot(
+  f: FirstScoreSnapshot | null | undefined,
+  mode: GameMode
+): f is FirstScoreSnapshot {
+  if (!f || typeof f !== 'object' || typeof f.completed !== 'boolean') return false;
+  if (mode === 'trail') {
+    return f.completed === true && typeof f.moveCount === 'number' && f.moveCount > 0;
+  }
+  return (
+    f.completed === true ||
+    (typeof f.attemptsUsed === 'number' && f.attemptsUsed > 0) ||
+    (typeof f.timeMs === 'number' && f.timeMs > 0)
+  );
+}
+
+export function hasGenuineArchiveScore(entry: DailyStats | null | undefined): boolean {
+  if (!entry) return false;
+  const activeMode = entryMode(entry);
+  if (activeMode === 'trail') {
+    return (
+      (entry.completed === true && typeof entry.moveCount === 'number' && entry.moveCount > 0) ||
+      isGenuineFirstScoreSnapshot(entry.firstResult, 'trail')
+    );
+  }
+  if (entry.completed === true) return true;
+  if (typeof entry.attemptsUsed === 'number' && entry.attemptsUsed > 0) return true;
+  if (typeof entry.timeMs === 'number' && entry.timeMs > 0) return true;
+  if (Array.isArray(entry.attempts) && entry.attempts.length > 0) return true;
+  if (isGenuineFirstScoreSnapshot(entry.firstResult, 'classic')) return true;
+  return false;
+}
+
+export function extractFirstScore(entry: DailyStats): FirstScoreSnapshot {
+  const mode = entryMode(entry);
+  if (isGenuineFirstScoreSnapshot(entry.firstResult, mode)) {
+    const f = entry.firstResult;
+    return {
+      completed: f.completed,
+      timeMs: typeof f.timeMs === 'number' && Number.isFinite(f.timeMs) ? f.timeMs : null,
+      attemptsUsed:
+        typeof f.attemptsUsed === 'number' && Number.isFinite(f.attemptsUsed)
+          ? f.attemptsUsed
+          : null,
+      moveCount:
+        typeof f.moveCount === 'number' && Number.isFinite(f.moveCount)
+          ? f.moveCount
+          : null,
+      par:
+        typeof f.par === 'number' && Number.isFinite(f.par)
+          ? f.par
+          : null,
+      cleanPar: typeof f.cleanPar === 'boolean' ? f.cleanPar : null,
+    };
+  }
+  const parVal = entry.par ?? entry.optimalMoves;
+  return {
+    completed: !!entry.completed,
+    timeMs: typeof entry.timeMs === 'number' && Number.isFinite(entry.timeMs) ? entry.timeMs : null,
+    attemptsUsed: typeof entry.attemptsUsed === 'number' && Number.isFinite(entry.attemptsUsed) ? entry.attemptsUsed : null,
+    moveCount: typeof entry.moveCount === 'number' && Number.isFinite(entry.moveCount) && entry.moveCount > 0 ? entry.moveCount : null,
+    par: typeof parVal === 'number' && Number.isFinite(parVal) && parVal > 0 ? parVal : null,
+    cleanPar: typeof entry.cleanPar === 'boolean' ? entry.cleanPar : null,
+  };
+}
+
+export function isSameArchiveScore(
+  a: FirstScoreSnapshot,
+  b: FirstScoreSnapshot,
+  mode: GameMode
+): boolean {
+  if (mode === 'trail') {
+    const aMoves = typeof a.moveCount === 'number' && a.moveCount > 0 ? a.moveCount : null;
+    const bMoves = typeof b.moveCount === 'number' && b.moveCount > 0 ? b.moveCount : null;
+    const aTime = typeof a.timeMs === 'number' && a.timeMs >= 0 ? a.timeMs : null;
+    const bTime = typeof b.timeMs === 'number' && b.timeMs >= 0 ? b.timeMs : null;
+    return aMoves === bMoves && aTime === bTime;
+  }
+  if (!!a.completed !== !!b.completed) return false;
+  if (!a.completed && !b.completed) return true;
+  const aAttempts = typeof a.attemptsUsed === 'number' && a.attemptsUsed > 0 ? a.attemptsUsed : null;
+  const bAttempts = typeof b.attemptsUsed === 'number' && b.attemptsUsed > 0 ? b.attemptsUsed : null;
+  const aTime = typeof a.timeMs === 'number' && a.timeMs > 0 ? a.timeMs : null;
+  const bTime = typeof b.timeMs === 'number' && b.timeMs > 0 ? b.timeMs : null;
+  return aAttempts === bAttempts && aTime === bTime;
+}
+
+export function getArchiveBestResult(date: string, scope?: StorageScope, mode: GameMode = 'classic'): DailyStats | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = readRawPlayerStats(scope);
+    const activeMode = normalizeGameMode(mode);
+    const match = raw.history.find((h) => h.date === date && entryMode(h) === activeMode);
+    return match ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveArchiveBestResult(
+  result: DailyStats,
+  scope?: StorageScope,
+  source: 'local' | 'server' = 'local'
+): { best: DailyStats; improved: boolean } {
+  const activeMode = entryMode(result);
+  const completed = activeMode === 'trail' ? true : !!result.completed;
+  const tagged: DailyStats = {
+    ...result,
+    mode: activeMode,
+    completed,
+    failed: activeMode === 'classic' ? !completed : false,
+    isRecent: true,
+  };
+  if (!hasGenuineArchiveScore(tagged)) {
+    return { best: tagged, improved: false };
+  }
+  if (typeof window === 'undefined') {
+    return { best: { ...tagged, firstResult: tagged.firstResult ?? extractFirstScore(tagged) }, improved: false };
+  }
+
+  try {
+    const raw = readRawPlayerStats(scope);
+    const key = historyEntryKey(tagged);
+    const existing = raw.history.find((h) => historyEntryKey(h) === key);
+    if (existing && hasGenuineArchiveScore(existing)) {
+      // A server replay can reveal an earlier first run from another device.
+      const preservedFirst = source === 'server' && isGenuineFirstScoreSnapshot(tagged.firstResult, activeMode)
+        ? tagged.firstResult
+        : extractFirstScore(existing);
+      // Never overwrite an immutable scored daily run.
+      if (!existing.isRecent) {
+        return { best: { ...existing, firstResult: preservedFirst }, improved: false };
+      }
+      const improved =
+        activeMode === 'trail'
+          ? isBetterTrailBest({ moveCount: tagged.moveCount, timeMs: tagged.timeMs }, existing)
+          : isBetterClassicBest(
+              { completed: tagged.completed, attemptsUsed: tagged.attemptsUsed, timeMs: tagged.timeMs },
+              existing
+            );
+      if (!improved) {
+        if (!isGenuineFirstScoreSnapshot(existing.firstResult, activeMode) ||
+            !isSameArchiveScore(existing.firstResult, preservedFirst, activeMode)) {
+          const backfilled: DailyStats = { ...existing, firstResult: preservedFirst };
+          let history = [...raw.history.filter((h) => historyEntryKey(h) !== key), backfilled];
+          history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+          if (history.length > 2000) history = history.slice(-2000);
+          savePlayerStats(recomputeStatsFromHistory(history), scope);
+          return { best: backfilled, improved: false };
+        }
+        return { best: { ...existing, firstResult: preservedFirst }, improved: false };
+      }
+      const { attempts: _attempts, ...rest } = tagged as DailyStats & { attempts?: unknown };
+      const savedEntry: DailyStats = { ...(rest as DailyStats), firstResult: preservedFirst };
+      let history = [...raw.history.filter((h) => historyEntryKey(h) !== key), savedEntry];
+      history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      if (history.length > 2000) history = history.slice(-2000);
+      savePlayerStats(recomputeStatsFromHistory(history), scope);
+      return { best: savedEntry, improved: true };
+    }
+    const { attempts: _attempts, ...rest } = tagged as DailyStats & { attempts?: unknown };
+    const firstEntry: DailyStats = {
+      ...(rest as DailyStats),
+      firstResult: tagged.firstResult ?? extractFirstScore(tagged),
+    };
+    let history = [...raw.history.filter((h) => historyEntryKey(h) !== key), firstEntry];
+    history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    if (history.length > 2000) history = history.slice(-2000);
+    savePlayerStats(recomputeStatsFromHistory(history), scope);
+    return { best: firstEntry, improved: true };
+  } catch {
+    console.error('Failed to save archive best result');
+    return { best: { ...tagged, firstResult: tagged.firstResult ?? extractFirstScore(tagged) }, improved: false };
   }
 }
 

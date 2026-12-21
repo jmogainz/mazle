@@ -17,6 +17,15 @@ function applyTheme(): void {
   const resolved = resolveTheme(prefs.themePreference);
   document.documentElement.dataset.theme = resolved;
   (document.documentElement.style as any).colorScheme = resolved;
+  const themeColor = resolved === 'dark' ? '#151021' : '#ffffff';
+  let meta = document.getElementById('mazle-theme-color') as HTMLMetaElement | null;
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.id = 'mazle-theme-color';
+    meta.name = 'theme-color';
+    document.head.appendChild(meta);
+  }
+  meta.content = themeColor;
 }
 
 export default function ThemeApplier() {

@@ -1,7 +1,38 @@
 import type { PuzzleData } from '@/game/types';
+import path from 'path';
+import { spawn } from 'child_process';
 import { ensureDbSchema, getDbPool } from './db';
 import { env } from './env';
 import { getKvRedis } from './redis';
+
+function isDevPuzzleEnv(): boolean {
+  const value = process.env.NEXT_PUBLIC_ENV;
+  return value === 'dev' || value === 'dev-test';
+}
+
+async function generateDevPuzzle(date: string): Promise<void> {
+  const root = process.cwd();
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(root, 'scripts/seed-dev-puzzles.mjs'), '--worker', date], {
+      cwd: root,
+      env: process.env,
+      stdio: 'ignore',
+    });
+    const timeout = setTimeout(() => {
+      child.kill();
+      reject(new Error('Dev puzzle generation timed out'));
+    }, 120_000);
+    child.on('error', (error: Error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.on('exit', (code: number | null) => {
+      clearTimeout(timeout);
+      if (code === 0) resolve();
+      else reject(new Error(`Dev puzzle generator exited ${code}`));
+    });
+  });
+}
 
 const GENERATOR_URL = env('GENERATOR_URL') || env('NEXT_PUBLIC_GENERATOR_URL') || 'http://localhost:8080';
 
@@ -106,14 +137,23 @@ export async function getExpectedParForDate(date: string): Promise<number | null
 export async function getStoredPuzzle(date: string): Promise<PuzzleData | null> {
   const cached = await getPuzzleFromKv(date).catch(() => null);
   if (cached) return cached;
-  const result = await getDbPool().query<{ puzzle_blob: PuzzleData }>(
-    'select puzzle_blob from daily_puzzles where date=$1::date', [date]
-  );
-  return result.rows[0]?.puzzle_blob ?? null;
+  const query = async () => {
+    const result = await getDbPool().query<{ puzzle_blob: PuzzleData }>(
+      'select puzzle_blob from daily_puzzles where date=$1::date', [date]
+    );
+    return result.rows[0]?.puzzle_blob ?? null;
+  };
+  let puzzle = await query();
+  if (!puzzle && isDevPuzzleEnv()) {
+    await generateDevPuzzle(date).catch(() => null);
+    puzzle = await query();
+  }
+  return puzzle;
 }
 
 export async function storedArchiveDates(dates: string[]): Promise<Set<string>> {
   if (!dates.length) return new Set();
+  if (isDevPuzzleEnv()) return new Set(dates);
   const result = await getDbPool().query<{ day: string }>(
     "select to_char(date,'YYYY-MM-DD') as day from daily_puzzles where date = any($1::date[])", [dates]
   );

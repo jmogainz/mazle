@@ -10,6 +10,9 @@
   --action-green: #336b4e;
   --result-green: #32654c;
   --tile-ice: #a3c9e5;
+  --ice-text: #183449;
+  --modal-backdrop: rgb(17 25 26 / 48%);
+  --scroll-thumb: var(--color-border);
   --tile-quiet: color-mix(in srgb, var(--color-text) 6%, var(--color-background));
   --tile-depth: inset 0 3px 0 rgb(24 43 51 / 14%);
   --text-quiet: color-mix(in srgb, var(--color-text) 66%, var(--color-background));
@@ -20,6 +23,7 @@
   --color-surface: #f3f3f3;
   --color-border: #d3d6da;
   --color-primary: #6aaa64;
+  --color-primary-rgb: 106, 170, 100;
   /* Waffle Green */
   --color-secondary: #787c7e;
   /* Dark Gray */
@@ -53,13 +57,25 @@
 }
 
 :root[data-theme='dark'] {
+  --action-green: #3a7757;
   --result-green: #a4d8ad;
+  --tile-ice: #324d66;
+  --ice-text: var(--color-text);
+  --modal-backdrop: rgb(6 4 14 / 68%);
+  --scroll-thumb: #746c8c;
+  --text-quiet: #bdb7cf;
+  --result-line: rgba(var(--color-text-rgb), .17);
+  --podium-text: var(--color-text);
+  --podium-gold: linear-gradient(#79591c, #543813);
+  --podium-silver: linear-gradient(#514e66, #353447);
+  --podium-bronze: linear-gradient(#75452f, #512e23);
+  --tile-depth: inset 0 1px 0 rgb(255 255 255 / 6%), inset 0 -2px 0 rgb(0 0 0 / 28%);
   /* Background must contrast with dark wall tiles (#202124 face, #0a0a0a edge) */
   --color-background: #151021;
   --color-surface: #1e192e;
-  --color-border: #2d283e;
+  --color-border: #403951;
   --color-primary: #6aaa64;
-  --color-secondary: #8e89a4;
+  --color-secondary: #b0a9c5;
   --color-text: #f0edf9;
   --color-success: #6aaa64;
   --color-error: #cf6679;
@@ -78,6 +94,10 @@
   margin: 0;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
+}
+
+html {
+  min-height: 100%;
 }
 
 html,
@@ -134,6 +154,10 @@ canvas {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-border);
+}
+
+:root[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
+  background: var(--text-quiet);
 }
 
 /* Focus styles - only show on keyboard navigation */

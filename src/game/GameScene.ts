@@ -1,7 +1,11 @@
-import { createBeveledStarCanvas } from './rendering/beveledStar';
-import { drawInsetArrow } from './rendering/insetArrow';
-import { drawFloorCell, drawShallowBoard, projectRoomVertex, roomCamera } from './rendering/shallowBoard';
-import { createOriginalCharacterCanvas, ORIGINAL_CHARACTER_BOUNDS } from './rendering/originalCharacter';
+import { createBeveledStarCanvas, GOAL_SIZE } from './rendering/beveledStar';
+import {
+  drawBoardFloor, drawShallowBoard, drawTintedCell, projectRoomVertex, roomCamera,
+  TILE_FACE_LIFT, watchBoardSurface,
+} from './rendering/shallowBoard';
+import {
+  characterColors, createOriginalCharacterCanvas, drawPlayerShadow, originalCharacterFrame, PENGUIN,
+} from './rendering/originalCharacter';
 import * as Phaser from 'phaser';
 import {
   TileType,
@@ -29,12 +33,6 @@ import { getSkinById, isSkinDisabled } from '@/lib/skins';
 const GAME_FONT = '"Mazle Daily", system-ui, sans-serif';
 const numberFont = (size: number) => `700 ${size}px ${GAME_FONT}`;
 type NumberVariant = 'white' | 'red';
-
-function cssHexToPhaserColor(value: string): number | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec(value.trim());
-  if (!m) return null;
-  return parseInt(m[1], 16);
-}
 
 function fnvHue(input: string): number {
   let acc = 2166136261;
@@ -88,7 +86,7 @@ export class GameScene extends Phaser.Scene {
   private wasd: { W: Phaser.Input.Keyboard.Key; A: Phaser.Input.Keyboard.Key; S: Phaser.Input.Keyboard.Key; D: Phaser.Input.Keyboard.Key } | null = null;
   private offsetX = 0;
   private offsetY = 0;
-  private readonly tileFaceLift = 3 * (TILE_SIZE / 32); // lift sprites to sit on the top face of 3D tiles
+  private readonly tileFaceLift = TILE_FACE_LIFT; // lift sprites to sit on the top face of 3D tiles
 
   private isPlaying = false;
   private hintsEnabled = HINTS_ENABLED;
@@ -184,7 +182,7 @@ export class GameScene extends Phaser.Scene {
   preload() {
     // Preload SVG assets
     this.load.svg('obsidian_char', '/assets/images/obsidian.svg', { width: 32, height: 32 });
-    this.load.svg('penguin_char', '/assets/images/penguin.svg', { width: 32, height: 32 });
+    this.load.svg('penguin_char', PENGUIN.src, { width: 32, height: 32 });
   }
 
   init(data: { puzzle: PuzzleData; cosmetics?: { characterId?: string | null; skinId?: string | null }; mode?: GameMode }) {
@@ -290,11 +288,7 @@ export class GameScene extends Phaser.Scene {
 
   private resolvePlayerColors(): { face: number; edge: number } {
     const skin = getSkinById(this.cosmetics.skinId);
-    if (skin) {
-      const face = cssHexToPhaserColor(skin.face) ?? COLORS.PLAYER_FACE;
-      const edge = cssHexToPhaserColor(skin.edge) ?? COLORS.PLAYER_EDGE;
-      return { face, edge };
-    }
+    if (skin) return characterColors(skin);
 
     const hue = fnvHue(`${this.cosmetics.characterId}:${this.cosmetics.skinId}`);
     return {
@@ -323,42 +317,15 @@ export class GameScene extends Phaser.Scene {
       origin.x + boardWidth / 2,
       origin.y + boardHeight / 2
     );
-    drawShallowBoard(this.tileGraphics, this.puzzle, origin, TILE_SIZE, 0, 'floor');
-    this.puzzle.tiles.forEach((row, y) => row.forEach((tile, x) => {
-      this.drawFloorMarkings(this.tileGraphics, tile, origin.x + x * TILE_SIZE, origin.y + y * TILE_SIZE);
-    }));
-
-    const paintWalls = () => {
-      const background = getComputedStyle(document.documentElement).getPropertyValue('--color-background').trim();
-      drawShallowBoard(walls.clear(), this.puzzle, origin, TILE_SIZE, cssHexToPhaserColor(background) ?? 0xffffff, 'walls');
-    };
-    paintWalls();
-    const observer = new MutationObserver(paintWalls);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    walls.once('destroy', () => observer.disconnect());
-  }
-
-  private drawFloorMarkings(g: Phaser.GameObjects.Graphics, tile: TileType, x: number, y: number) {
-    const size = TILE_SIZE;
-    const s = size / 32;
-    if (tile === TileType.GROUND) {
-      g.lineStyle(1 * s, 0x31462f, 0.62);
-      g.lineBetween(x + 10 * s, y + 10 * s, x + 11.5 * s, y + 10.6 * s);
-      g.lineBetween(x + 20.5 * s, y + 14.5 * s, x + 19 * s, y + 15.1 * s);
-      g.lineBetween(x + 13.5 * s, y + 22.5 * s, x + 15 * s, y + 22 * s);
-    }
-    if (tile === TileType.ICE) {
-      g.lineStyle(0.8 * s, 0xffffff, 0.38);
-      g.lineBetween(x + size * 0.30, y + size * 0.66, x + size * 0.65, y + size * 0.31);
-      g.lineBetween(x + size * 0.59, y + size * 0.70, x + size * 0.75, y + size * 0.54);
-    }
-    const direction = this.movementConfig.ledgeEntryRules.get(tile);
-    if (direction !== undefined) drawInsetArrow(g, x + size / 2, y + size / 2, size, direction);
+    drawBoardFloor(this.tileGraphics, this.puzzle, origin, TILE_SIZE, this.movementConfig);
+    const disconnect = watchBoardSurface(surface => {
+      drawShallowBoard(walls.clear(), this.puzzle, origin, TILE_SIZE, surface, 'walls');
+    });
+    walls.once('destroy', disconnect);
   }
 
   private drawFlatTint(g: Phaser.GameObjects.Graphics, tile: TileType, color: number) {
-    drawFloorCell(g, -TILE_SIZE / 2, -TILE_SIZE / 2, TILE_SIZE, color);
-    this.drawFloorMarkings(g, tile, -TILE_SIZE / 2, -TILE_SIZE / 2);
+    drawTintedCell(g, tile, -TILE_SIZE / 2, -TILE_SIZE / 2, TILE_SIZE, color, this.movementConfig);
   }
 
   private createGoal() {
@@ -369,11 +336,9 @@ export class GameScene extends Phaser.Scene {
     this.goalSprite = this.add.container(px, py - FACE_LIFT);
     this.goalSprite.setDepth(10); // Above hint tiles
 
-    const s = TILE_SIZE / 32;
-
     const textureKey = 'mazle-beveled-goal-v1';
     if (!this.textures.exists(textureKey)) this.textures.addCanvas(textureKey, createBeveledStarCanvas());
-    const face = this.add.image(0, 0, textureKey).setDisplaySize(25.2 * s, 25.2 * s);
+    const face = this.add.image(0, 0, textureKey).setDisplaySize(GOAL_SIZE, GOAL_SIZE);
     this.goalSprite.add(face);
     const restScale = face.scaleX;
 
@@ -444,40 +409,29 @@ export class GameScene extends Phaser.Scene {
       existingPenguin.destroy();
     }
 
+    drawPlayerShadow(g, s);
     if (this.cosmetics.skinId === 'obsidian') {
       const sprite = this.add.image(0, 0, 'obsidian_char');
       sprite.setName('obsidian_sprite');
       sprite.setScale(s);
       targetContainer.add(sprite);
-      
-      g.fillStyle(0x000000, 0.25);
-      g.fillEllipse(0, 8 * s, 16 * s, 6 * s);
-      
       return;
     }
 
     if (this.cosmetics.skinId === 'penguin') {
       const sprite = this.add.image(0, 0, 'penguin_char');
       sprite.setName('penguin_sprite');
-      sprite.setScale(s * 0.816);
+      sprite.setScale(s * PENGUIN.scale);
       targetContainer.add(sprite);
-      
-      g.fillStyle(0x000000, 0.25);
-      g.fillEllipse(0, 8 * s, 16 * s, 6 * s);
-      
       return;
     }
-
-    // Shadow
-    g.fillStyle(0x000000, 0.25);
-    g.fillEllipse(0, 8 * s, 16 * s, 6 * s);
 
     if (shape === 'cube') {
       const key = `cube-${faceColor}-${edgeColor}-${dead}`;
       if (!this.textures.exists(key)) this.textures.addCanvas(key, createOriginalCharacterCanvas(faceColor, edgeColor, dead));
-      const { width, height, presenceScale } = ORIGINAL_CHARACTER_BOUNDS;
-      const cube = this.add.image(0, -s, key).setName('cube_sprite');
-      cube.setDisplaySize(width * s * presenceScale, height * s * presenceScale);
+      const { width, height, y } = originalCharacterFrame(s);
+      const cube = this.add.image(0, y, key).setName('cube_sprite');
+      cube.setDisplaySize(width, height);
       targetContainer.add(cube);
       return;
     }

@@ -1,0 +1,37 @@
+.history,
+.compact {
+  display: flex;
+  align-items: baseline;
+  color: var(--text-quiet);
+  font: 600 clamp(0.8125rem, 3.6vw, 0.9375rem)/1.25 var(--font-main);
+}
+
+.history {
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.history > span + span {
+  margin-inline-start: clamp(10px, 4vw, 20px);
+  padding-inline-start: clamp(10px, 4vw, 20px);
+  border-inline-start: 1px solid var(--color-border);
+}
+
+.history strong,
+.compact strong {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.history .best,
+.compact .best {
+  color: var(--result-green);
+}
+
+.compact {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 0.76rem;
+  line-height: 1.16;
+}

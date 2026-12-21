@@ -1,4 +1,9 @@
 <svg width="56" height="56" viewBox="0 0 56 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      rect[fill="#f3f3f3"] { fill: #2a3140; stroke: #ffffff; stroke-opacity: .28; }
+    }
+  </style>
   <!-- Row 1 -->
   <!-- Top Left: Player (3D Effect) -->
   <!-- Shadow (Offset y+3) -->

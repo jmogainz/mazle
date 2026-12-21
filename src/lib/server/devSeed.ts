@@ -1,4 +1,6 @@
 import { createHash } from 'crypto';
+import path from 'path';
+import { spawn } from 'child_process';
 import { addDays } from '@/lib/date';
 import { getNewYorkDateString, LAUNCH_DATE_NY } from '@/game/puzzleGenerator';
 import { getAllCharacters } from '@/lib/characters';
@@ -53,6 +55,8 @@ declare global {
   var __mazleDevTrailSeeded: boolean | undefined;
   // eslint-disable-next-line no-var
   var __mazleDevTrailSeeding: Promise<boolean> | undefined;
+  // eslint-disable-next-line no-var
+  var __mazleDevArchivePuzzleSeedStarted: boolean | undefined;
 }
 
 const DEFAULT_SEED_USERS = 1000;
@@ -604,8 +608,28 @@ async function seedLeaderboardRedis(date: string, entries: LeaderboardEntry[]): 
   await pipeline.exec();
 }
 
+function startDevArchivePuzzleSeed(): void {
+  if (!isDevSeedEnv() || global.__mazleDevArchivePuzzleSeedStarted) return;
+  global.__mazleDevArchivePuzzleSeedStarted = true;
+  try {
+    const root = process.cwd();
+    const child = spawn(process.execPath, [path.join(root, 'scripts/seed-dev-puzzles.mjs')], {
+      cwd: root,
+      env: process.env,
+      stdio: 'ignore',
+    });
+    child.on('error', () => {
+      console.warn('[DevSeed] Failed to start archive puzzle seeding');
+    });
+    child.unref();
+  } catch (err) {
+    console.warn('[DevSeed] Failed to start archive puzzle seeding', err);
+  }
+}
+
 export async function ensureDevSystemSeeded(): Promise<boolean> {
   if (!isDevSeedEnv()) return false;
+  startDevArchivePuzzleSeed();
   if (global.__mazleDevSeeded) {
     await ensureDevTrailSeeded().catch(() => false);
     return true;

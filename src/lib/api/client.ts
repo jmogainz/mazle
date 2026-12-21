@@ -42,7 +42,7 @@ import type {
 } from './types';
 
 export const api = {
-  me: async (mode?: GameMode): Promise<MeResponse> => {
+  me: async (mode?: GameMode, opts?: { fresh?: boolean }): Promise<MeResponse> => {
     const guestName = getGuestDisplayName();
     const params = new URLSearchParams();
     if (mode) params.set('mode', mode);
@@ -58,8 +58,9 @@ export const api = {
         }
       }
     } catch { /* ignore */ }
+    if (opts?.fresh) params.set('_t', String(Date.now()));
     const qs = params.toString();
-    return fetchJson(`/api/me${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    return fetchJson(`/api/me${qs ? `?${qs}` : ''}`, { method: 'GET', cache: 'no-store' });
   },
 
   guest: async (): Promise<GuestResponse> => {
@@ -148,6 +149,7 @@ export const api = {
 
   resultsRecord: async (body: ResultsRecordRequest): Promise<ResultsRecordResponse> =>
     fetchJson('/api/results/record', {
+      keepalive: body.isArchive === true,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

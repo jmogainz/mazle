@@ -1,17 +1,18 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--modal-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1200;
-  padding: 1rem;
+  padding: calc(1rem + env(safe-area-inset-top, 0px)) calc(1rem + env(safe-area-inset-right, 0px)) calc(1rem + env(safe-area-inset-bottom, 0px)) calc(1rem + env(safe-area-inset-left, 0px));
+  overscroll-behavior: none;
   animation: fadeIn 0.2s ease-out;
 }
 
 .backdropHidden {
-  visibility: hidden;
+  display: none;
   pointer-events: none;
 }
 
@@ -148,17 +149,19 @@
 }
 
 .page[data-appearance='inset'] { padding: 0; }
-.backdrop[data-appearance='inset'] { background: rgba(19, 26, 24, .45); padding: 8px; }
+.backdrop[data-appearance='inset'] { background: var(--modal-backdrop); padding: calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
 [data-appearance='inset'] > .card {
   border: 0;
   border-radius: 24px;
   max-width: 500px;
-  animation: none;
 }
 [data-appearance='inset'] .header { padding: 14px 16px 10px 20px; }
 [data-appearance='inset'] .title { font-size: 1.55rem; text-transform: none; letter-spacing: -.025em; }
 [data-appearance='inset'] .closeButton { width: 44px; height: 44px; color: var(--color-text); }
 [data-appearance='inset'] .content { padding: 10px clamp(10px, 4vw, 20px) 18px; overscroll-behavior: contain; }
 @media (prefers-reduced-motion: reduce) {
-  .backdrop[data-appearance='inset'] { animation: none; }
+  .backdrop, .card { animation: none; }
+}
+@supports (-webkit-touch-callout: none) {
+  .backdrop { animation: none; }
 }

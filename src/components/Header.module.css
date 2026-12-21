@@ -3,7 +3,7 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-items: center;
-  padding: calc(0.5rem * var(--ui-scale)) 1rem;
+  padding: calc(0.5rem * var(--ui-scale) + env(safe-area-inset-top, 0px)) calc(1rem + env(safe-area-inset-right, 0px)) calc(0.5rem * var(--ui-scale)) calc(1rem + env(safe-area-inset-left, 0px));
   background: var(--color-background);
   transition: padding 0.15s ease-out;
   border-bottom: none;
@@ -70,25 +70,8 @@
   pointer-events: none;
 }
 
-/* Shimmer skeleton animation */
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-
-  100% {
-    background-position: 200% 0;
-  }
-}
-
 .skeleton {
-  background: linear-gradient(90deg,
-      var(--color-surface) 25%,
-      rgba(255, 255, 255, 0.15) 50%,
-      var(--color-surface) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
-  border-radius: 4px;
+  composes: skeleton from './Skeleton.module.css';
   color: transparent !important;
   min-width: 60px;
 }
@@ -263,12 +246,17 @@
 
 @media (max-width: 360px) {
   .header {
-    padding-left: 0.625rem;
-    padding-right: 0.625rem;
+    padding-left: calc(0.625rem + env(safe-area-inset-left, 0px));
+    padding-right: calc(0.625rem + env(safe-area-inset-right, 0px));
   }
 
   .logoText {
     font-size: calc(1.85rem * var(--ui-scale));
+  }
+
+  .puzzleInfo {
+    font-size: calc(0.8rem * var(--ui-scale));
+    letter-spacing: 0.1em;
   }
 
   .rightSection {
@@ -278,4 +266,13 @@
   .rightSection button {
     width: 40px;
   }
+}
+
+:global([data-theme='dark']) .puzzleInfo,
+:global([data-theme='dark']) .streakInactive {
+  opacity: 1;
+}
+
+:global([data-theme='dark']) .themeToggleInput:checked + .themeToggleTrack .themeToggleThumb {
+  color: var(--action-green);
 }

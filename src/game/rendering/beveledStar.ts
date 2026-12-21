@@ -1,3 +1,7 @@
+import { TILE_SIZE } from '../types';
+
+export const GOAL_SIZE = 25.2 * (TILE_SIZE / 32);
+
 function starPath(context: CanvasRenderingContext2D, radius: number): void {
   const points = Array.from({length: 10}, (_, index) => {
     const angle = -Math.PI / 2 + index * Math.PI / 5;

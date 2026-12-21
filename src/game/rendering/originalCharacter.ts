@@ -1,5 +1,31 @@
+import type { BoardGraphics } from './shallowBoard';
+import type { SkinCatalogEntry } from '@/lib/skins';
+import { COLORS } from '../types';
+
+export const PENGUIN = { src: '/assets/images/penguin.svg', scale: 0.816 } as const;
 export const ORIGINAL_CHARACTER_BOUNDS = { x: -9, y: -11, width: 18, height: 20, anchorY: 8, deformationHeight: 19, presenceScale: 1.12 } as const;
 const PIXELS_PER_UNIT = 16;
+
+export function characterColors(skin: SkinCatalogEntry | null) {
+  function hex(value?: string) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(value?.trim() ?? '');
+    return match ? parseInt(match[1], 16) : null;
+  }
+  return {
+    face: hex(skin?.face) ?? COLORS.PLAYER_FACE,
+    edge: hex(skin?.edge) ?? COLORS.PLAYER_EDGE,
+  };
+}
+
+export function originalCharacterFrame(scale: number) {
+  const { width, height, presenceScale } = ORIGINAL_CHARACTER_BOUNDS;
+  return { width: width * scale * presenceScale, height: height * scale * presenceScale, y: -scale };
+}
+
+export function drawPlayerShadow(g: Pick<BoardGraphics, 'fillStyle' | 'fillEllipse'>, scale: number): void {
+  g.fillStyle(0x000000, 0.25);
+  g.fillEllipse(0, 8 * scale, 16 * scale, 6 * scale);
+}
 
 function color(value: number, tint = 0): string {
   const target = tint > 0 ? 255 : 0;

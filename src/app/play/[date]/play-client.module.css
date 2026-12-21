@@ -24,13 +24,33 @@
 .backButton:first-child { justify-self: start; }
 .backButton:last-child { justify-self: end; min-width: 44px; }
 
+.todayButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  align-self: center;
+  gap: 5px;
+  padding: 0 12px;
+  background: var(--tile-quiet);
+  border: 1px solid var(--result-line);
+  border-radius: 999px;
+  color: var(--color-text);
+  font: 800 0.82rem var(--font-main);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 @media (hover: hover) {
   .backButton:hover { background: rgba(var(--color-text-rgb), 0.05); }
+  .todayButton:hover { background: color-mix(in srgb, var(--color-text) 10%, var(--color-background)); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .backButton { transition: transform 120ms ease-out, opacity 120ms ease-out; }
-  .backButton:active { transform: translateY(1px); opacity: .7; }
+  .backButton,
+  .todayButton { transition: transform 120ms ease-out, opacity 120ms ease-out, background-color 120ms ease-out; }
+  .backButton:active,
+  .todayButton:active { transform: translateY(1px); opacity: .7; }
 }
 
 .puzzleNumberBlock {
@@ -44,6 +64,12 @@
   font-size: 0.85rem;
   color: color-mix(in srgb, var(--color-text) 75%, var(--color-background));
   font-weight: 800;
+}
+
+.personalBestText {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--result-green);
 }
 
 .errorCard {

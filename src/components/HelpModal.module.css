@@ -1,16 +1,28 @@
+.overlay {
+  composes: overlay from './ResultSurface.module.css';
+  z-index: 1300;
+}
 .card {
-  width: min(94vw, 360px);
-  max-height: 96dvh;
+  width: min(calc(100vw - 28px), 390px);
+  max-height: 92dvh;
   margin: auto;
   padding: 0;
   border: 0;
-  border-radius: 22px;
+  border-radius: 24px;
   background: var(--color-background);
   color: var(--color-text);
   text-align: center;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 16%);
   overscroll-behavior: contain;
+  overflow-y: auto;
 }
-.card::backdrop { background: rgb(17 25 26 / 48%); }
+@media (prefers-reduced-motion: no-preference) {
+  .card { animation: helpEnter 0.3s ease-out; }
+}
+@keyframes helpEnter {
+  from { transform: translateY(20px) scale(calc(0.6 + 0.4 * var(--ui-scale, 1))); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
 .content { padding: 12px 18px 10px; }
 .card button {
   border: 0;
@@ -21,7 +33,10 @@
   cursor: pointer;
 }
 .heading { display: grid; align-items: center; grid-template-columns: 42px 1fr 42px; }
-.heading button { font-size: 22px; color: var(--text-quiet); }
+.heading button { font-size: 22px; color: var(--text-quiet); border-radius: 10px; }
+@media (hover: hover) {
+  .heading button:hover { background: var(--tile-quiet); }
+}
 .heading h2 { outline: none; margin: 0; font-size: 23px; letter-spacing: -.03em; }
 .controls { margin: 4px auto 10px; font-size: 14px; line-height: 1.45; }
 .controls strong { display: block; font-size: 16px; }
@@ -32,16 +47,19 @@
   touch-action: none;
   user-select: none;
   overflow: hidden;
-  border-radius: 15px;
   color: #234356;
 }
-.board img { display: block; height: auto; width: 100%; pointer-events: none; }
+.board canvas { display: block; height: auto; width: 100%; pointer-events: none; }
+/* Keep the ice underlay inside the outer wall when scaled to fractional pixels. */
+.board canvas:first-child { clip-path: inset(1px); }
+.board .walls { position: absolute; inset: 0; }
+.board .goal,
 .board .player, .board button {
   position: absolute;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   min-height: 0;
 }
-.board .player { width: 7.5%; }
+.board .goal, .board .player { width: calc(100% / 9); }
 .board button { width: 12.5%; padding: 0; aspect-ratio: 1; display: grid; place-items: center; }
 .finish { position: absolute; pointer-events: none; }
 .finish i { position: absolute; left: -1.5px; top: -4px; width: 3px; height: 8px; border-radius: 4px; background: #e8a81d; opacity: 0; }
@@ -64,9 +82,15 @@
 .note { font-size: 13px; line-height: 1.4; margin: 8px auto 2px; padding-top: 8px; border-top: 1px solid var(--result-line); }
 .card .extra, .note { color: var(--text-quiet); }
 @media (prefers-reduced-motion: no-preference) {
+  .board:not(:has(.finish)) .goal { animation: goalSpin 2.4s ease-in-out infinite; }
   .player { transition: left 230ms ease-out, top 230ms ease-out; }
   .board:has(.finish) .player { transition: left 230ms ease-out, top 230ms ease-out, opacity 0s 230ms; }
   .finish i { animation: ray 420ms ease-out 230ms; }
+}
+@keyframes goalSpin {
+  0%, 58.333% { rotate: 0deg; scale: 1; }
+  79.167% { scale: 1.15; }
+  100% { rotate: 360deg; scale: 1; }
 }
 @keyframes ray {
   from { transform: translateY(-12px); opacity: 0; }
@@ -78,4 +102,20 @@
   .content { padding: 5px 12px; }
   .controls { margin: 0 0 5px; }
   .hint { font-size: 14px; }
+}
+
+:global([data-theme='dark']) .card {
+  box-shadow: 0 14px 44px rgb(0 0 0 / 55%), 0 0 0 1px var(--color-border);
+}
+
+:global([data-theme='dark']) .board { color: var(--color-text); }
+
+:global([data-theme='dark']) .board button svg {
+  background: rgb(21 16 33 / 82%);
+  border-radius: 50%;
+  padding: 1px;
+}
+
+:global([data-theme='dark']) .card .next {
+  box-shadow: inset 0 -3px rgb(0 0 0 / 28%);
 }

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
+import HelpMaze, { place } from './HelpMaze';
+import { TILE_FACE_LIFT } from '@/game/rendering/shallowBoard';
 import { GameMode, HINTS_ENABLED } from '@/game/types';
 import { arrow, Direction, goal, start, steps } from './helpContent';
 import styles from './HelpModal.module.css';
@@ -16,21 +17,20 @@ const labels = {
   up: 'Slide up ↑', right: 'Slide right →', down: 'Slide down ↓', left: 'Slide left ←',
   reset: 'Play again', return: 'Back to arrow', hint: 'Show a hint',
 };
-function place(position: number) {
-  return { left: ((position % 10 + 0.5) * 100 / 9) + '%', top: ((Math.floor(position / 10) + 0.5) * 100 / 8) + '%' };
-}
 
 interface HelpModalProps {
   onClose: () => void;
   hintsEnabled?: boolean;
   mode?: GameMode;
+  skinId?: string | null;
 }
 
-export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode = 'trail' }: HelpModalProps) {
-  const modal = useRef<HTMLDialogElement>(null);
+export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode = 'trail', skinId }: HelpModalProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const touch = useRef<{ id: number; x: number; y: number } | null>(null);
   const blockedUntil = useRef(0);
+  const onCloseRef = useRef(onClose);
+  const moveRef = useRef<(direction: Direction) => void>(() => {});
   const [position, setPosition] = useState(start);
   const [rules, setRules] = useState(false);
   const [message, setMessage] = useState('');
@@ -41,10 +41,34 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
   const progress = position === start ? 0 : position === 17 ? 1 : [57, 67].includes(position) ? 2 : solved ? 4 : 3;
 
   useEffect(() => {
-    const dialog = modal.current!;
-    dialog.showModal();
-    heading.current?.focus();
-    return () => dialog.close();
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    heading.current?.focus({ preventScroll: true });
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      const direction = keys[e.key];
+      if (direction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) moveRef.current(direction);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previousFocus?.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
   }, []);
 
   function jump(to: number) {
@@ -69,6 +93,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     blockedUntil.current = performance.now() + 225;
     if (position === arrow && next === 57) setMessage('You went backwards! Slide left to get back on the arrow.');
   }
+  moveRef.current = move;
 
   function advance() {
     if (rules || action === 'reset') return jump(start);
@@ -82,17 +107,16 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
   }
 
   return (
-    <dialog ref={modal} className={styles.card} aria-labelledby="help-title" data-testid="help-modal" data-mode={mode}
-      onCancel={onClose} onClick={e => { if (e.target === e.currentTarget) onClose(); }}
-      onKeyDown={e => {
-        if (e.altKey || e.metaKey || e.ctrlKey) return;
-        const direction = keys[e.key];
-        if (direction) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!e.repeat) move(direction);
-        }
-      }}>
+    <div
+      className={styles.overlay}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="help-title"
+      data-testid="help-modal"
+      data-mode={mode}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className={styles.card} onClick={e => e.stopPropagation()}>
       <div className={styles.content}>
         <div className={styles.heading}>
           <button aria-label="Restart practice" onClick={() => jump(start)}>↺</button>
@@ -116,10 +140,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
               move(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up'));
             }
           }}>
-          <Image unoptimized src="/assets/images/lesson-board.png" width={576} height={512}
-            alt="Ice leads right, down to tan ground, then left to an arrow below the star." />
-          <Image unoptimized className={styles.player} style={place(position)} src="/assets/images/lesson-player.png"
-            width={288} height={320} alt="" />
+          <HelpMaze position={position} hint={hint} skinId={skinId} />
           {position === arrow && directions.map((direction, i) => (
             <button key={direction} aria-label={'Move ' + direction} style={place(arrow + offsets[direction])}
               onClick={() => move(direction)}>
@@ -128,7 +149,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
               </svg>
             </button>
           ))}
-          {solved && <span className={styles.finish} style={place(goal)} aria-hidden="true">
+          {solved && <span className={styles.finish} style={place(goal, TILE_FACE_LIFT)} aria-hidden="true">
             {Array.from({length: 8}, (_, i) => <i key={i} style={{ rotate: i * 45 + 'deg' }} />)}
           </span>}
         </div>}
@@ -151,6 +172,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
           {solved ? 'Try another exit' : 'Quick rules'}
         </button>}
       </div>
-    </dialog>
+      </div>
+    </div>
   );
 }

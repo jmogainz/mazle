@@ -1,14 +1,17 @@
 import { api } from './index';
 import { setPrefs } from '@/lib/prefs';
-import { setGuestDisplayName } from '@/utils/storage';
-import type { GameMode } from '@/game/types';
+import { getStorageScope, setGuestDisplayName } from '@/utils/storage';
+import type { DailyStats, GameMode } from '@/game/types';
 import type {
   ArchiveDaysResponse,
+  ArchiveOfferResponse,
+  ArchivePuzzleResponse,
   HallOfFamePodiumResponse,
   LeaderboardAroundResponse,
   LeaderboardMeResponse,
   LeaderboardTopResponse,
   MeResponse,
+  ResultsHistoryResponse,
 } from './types';
 
 type CacheEntry<T> = {
@@ -23,6 +26,9 @@ const EPOCH = new Map<string, number>();
 const ME_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const LEADERBOARD_TTL_MS = 5 * 60 * 1000; // 5 minutes (longer for better navigation UX)
 const ARCHIVE_DAYS_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const ARCHIVE_OFFER_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const ARCHIVE_PUZZLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const RESULTS_HISTORY_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const HALL_OF_FAME_TTL_MS = 10 * 60 * 1000; // 10 minutes (historical data, rarely changes)
 
 function nowMs(): number {
@@ -53,9 +59,9 @@ function writeCache<T>(key: string, value: T, ttlMs: number): void {
   CACHE.set(key, { value, expiresAt: nowMs() + ttlMs });
 }
 
-async function fetchCached<T>(key: string, fetcher: () => Promise<T>, ttlMs: number): Promise<T> {
+async function fetchCached<T>(key: string, fetcher: () => Promise<T>, ttlMs: number, refresh = false): Promise<T> {
   const cached = readCache<T>(key);
-  if (cached !== null) return cached;
+  if (!refresh && cached !== null) return cached;
 
   const epoch = getEpoch(key);
   const existing = INFLIGHT.get(key);
@@ -68,12 +74,10 @@ async function fetchCached<T>(key: string, fetcher: () => Promise<T>, ttlMs: num
       if (getEpoch(key) === epoch) {
         writeCache(key, value, ttlMs);
       }
-      INFLIGHT.delete(key);
       return value;
     })
-    .catch((err) => {
-      INFLIGHT.delete(key);
-      throw err;
+    .finally(() => {
+      if (INFLIGHT.get(key)?.epoch === epoch) INFLIGHT.delete(key);
     });
 
   INFLIGHT.set(key, { promise, epoch });
@@ -127,23 +131,49 @@ function meCacheKey(mode: GameMode): string {
 
 let lastMeMode: GameMode = 'trail';
 
-export function invalidateMeCache(): void {
+function clearKeysByPrefixes(prefixes: string[]): void {
   for (const key of Array.from(CACHE.keys())) {
-    if (key.startsWith('me:')) {
+    if (prefixes.some((prefix) => key.startsWith(prefix))) {
       CACHE.delete(key);
       bumpEpoch(key);
     }
   }
   for (const key of Array.from(INFLIGHT.keys())) {
-    if (key.startsWith('me:')) {
+    if (prefixes.some((prefix) => key.startsWith(prefix))) {
       INFLIGHT.delete(key);
       bumpEpoch(key);
     }
   }
 }
 
+export function invalidateArchiveCache(): void {
+  clearKeysByPrefixes(['archive:days:', 'archive:puzzle:']);
+}
+
+export function invalidateResultsHistoryCache(): void {
+  clearKeysByPrefixes(['results:history:']);
+}
+
+export function invalidateMeCache(): void {
+  clearKeysByPrefixes(['me:']);
+  invalidateArchiveCache();
+  invalidateResultsHistoryCache();
+}
+
 function archiveDaysKey(from: string, to: string): string {
-  return `archive:days:${from}:${to}`;
+  return `archive:days:${getStorageScope()}:${from}:${to}`;
+}
+
+function archiveOfferKey(): string {
+  return 'archive:offer';
+}
+
+function archivePuzzleKey(date: string): string {
+  return `archive:puzzle:${getStorageScope()}:${date}`;
+}
+
+function resultsHistoryKey(mode: GameMode | 'all', scope = getStorageScope()): string {
+  return `results:history:${scope}:${mode}`;
 }
 
 function hallOfFamePodiumKey(date: string, mode: GameMode): string {
@@ -199,7 +229,7 @@ export const cachedApi = {
 
 export async function fetchMeFresh(mode: GameMode = 'trail'): Promise<MeResponse> {
   lastMeMode = mode;
-  const me = await fetchFresh(meCacheKey(mode), () => api.me(mode), ME_TTL_MS);
+  const me = await fetchFresh(meCacheKey(mode), () => api.me(mode, { fresh: true }), ME_TTL_MS);
   syncMeSettingsToPrefs(me);
   syncGuestNameToStorage(me);
   return me;
@@ -230,6 +260,28 @@ export function readCachedMe(mode?: GameMode): MeResponse | null {
   const preferred = readCache<MeResponse>(meCacheKey(lastMeMode));
   if (preferred) return preferred;
   return readCache<MeResponse>(meCacheKey('trail')) ?? readCache<MeResponse>(meCacheKey('classic'));
+}
+
+export function patchCachedMeSettings(patch: Partial<NonNullable<MeResponse['settings']>>): void {
+  for (const mode of ['trail', 'classic'] as const) {
+    const key = meCacheKey(mode);
+    const entry = CACHE.get(key);
+    if (!entry) continue;
+    const me = entry.value as MeResponse;
+    if (me.mode !== 'user') continue;
+    CACHE.set(key, {
+      ...entry,
+      value: {
+        ...me,
+        settings: {
+          theme: me.settings?.theme ?? 'light',
+          leaderboardAutoSubmit: me.settings?.leaderboardAutoSubmit ?? true,
+          ...me.settings,
+          ...patch,
+        },
+      },
+    });
+  }
 }
 
 export function readCachedLeaderboardTop(date: string, limit = 50, offset = 0): LeaderboardTopResponse | null {
@@ -276,8 +328,104 @@ export function readCachedArchiveDays(from: string, to: string): ArchiveDaysResp
   return readCache<ArchiveDaysResponse>(archiveDaysKey(from, to));
 }
 
-export async function getCachedArchiveDays(from: string, to: string): Promise<ArchiveDaysResponse> {
-  return fetchCached(archiveDaysKey(from, to), () => api.archiveDays(from, to), ARCHIVE_DAYS_TTL_MS);
+export async function getCachedArchiveDays(from: string, to: string, refresh = false): Promise<ArchiveDaysResponse> {
+  return fetchCached(archiveDaysKey(from, to), () => api.archiveDays(from, to), ARCHIVE_DAYS_TTL_MS, refresh);
+}
+
+export function prefetchArchiveOffer(): void {
+  primeCache(archiveOfferKey(), () => api.archiveOffer(), ARCHIVE_OFFER_TTL_MS);
+}
+
+export function readCachedArchiveOffer(): ArchiveOfferResponse | null {
+  return readCache<ArchiveOfferResponse>(archiveOfferKey());
+}
+
+export async function getCachedArchiveOffer(refresh = false): Promise<ArchiveOfferResponse> {
+  return fetchCached(archiveOfferKey(), () => api.archiveOffer(), ARCHIVE_OFFER_TTL_MS, refresh);
+}
+
+export function prefetchArchivePuzzle(date: string): void {
+  primeCache(archivePuzzleKey(date), () => api.archivePuzzle(date), ARCHIVE_PUZZLE_TTL_MS);
+}
+
+export function readCachedArchivePuzzle(date: string): ArchivePuzzleResponse | null {
+  return readCache<ArchivePuzzleResponse>(archivePuzzleKey(date));
+}
+
+export async function getCachedArchivePuzzle(date: string): Promise<ArchivePuzzleResponse> {
+  return fetchCached(archivePuzzleKey(date), () => api.archivePuzzle(date), ARCHIVE_PUZZLE_TTL_MS);
+}
+
+export function prefetchResultsHistory(mode: GameMode | 'all' = 'trail'): void {
+  primeCache(resultsHistoryKey(mode), () => api.resultsHistory(mode), RESULTS_HISTORY_TTL_MS);
+}
+
+export function readCachedResultsHistory(mode: GameMode | 'all' = 'trail'): ResultsHistoryResponse | null {
+  return readCache<ResultsHistoryResponse>(resultsHistoryKey(mode));
+}
+
+export async function getCachedResultsHistory(mode: GameMode | 'all' = 'trail', refresh = false): Promise<ResultsHistoryResponse> {
+  return fetchCached(resultsHistoryKey(mode), () => api.resultsHistory(mode), RESULTS_HISTORY_TTL_MS, refresh);
+}
+
+// A direct /play visit can finish before either the month or the full history is cached.
+const sessionResults = new Map<string, ReadonlyMap<string, DailyStats>>();
+const archiveListeners = new Set<() => void>();
+
+export function readSessionArchiveResults(scope: string | null) {
+  return scope ? sessionResults.get(scope) ?? null : null;
+}
+
+export function onArchiveResult(listener: () => void): () => void {
+  archiveListeners.add(listener);
+  return () => { archiveListeners.delete(listener); };
+}
+
+// History holds scores. Month responses only describe puzzle availability and access.
+export function publishArchiveResult(scope: string, best: DailyStats): void {
+  for (const mode of ['classic', 'all'] as const) {
+    const key = resultsHistoryKey(mode, scope);
+    const cached = readCache<ResultsHistoryResponse>(key);
+    // Never turn a single optimistic result into a complete history response.
+    if (!cached) continue;
+    const history = cached.history.filter(row => row.date !== best.date || row.mode === 'trail');
+    history.push({
+      date: best.date, mode: 'classic', completed: best.completed,
+      timeMs: best.timeMs, attemptsUsed: best.attemptsUsed ?? null,
+      attemptScores: best.attempts?.map(a => a.correctMoves ?? a.moveCount) ?? null,
+      moveCount: best.moveCount, isRecent: !!best.isRecent, firstResult: best.firstResult,
+    });
+    bumpEpoch(key);
+    writeCache(key, { ...cached, history }, RESULTS_HISTORY_TTL_MS);
+  }
+  for (const [key, entry] of CACHE) {
+    if (!key.startsWith(`archive:days:${scope}:`)) continue;
+    const month = entry.value as ArchiveDaysResponse;
+    if (!month.days.some(day => day.date === best.date && !day.available)) continue;
+    const days = month.days.map(day => day.date === best.date ? { ...day, available: true } : day);
+    CACHE.set(key, { ...entry, value: { ...month, days } });
+  }
+  sessionResults.set(scope, new Map(sessionResults.get(scope)).set(best.date, best));
+  for (const listener of archiveListeners) listener();
+}
+
+export function prefetchArchiveMonthAndPuzzles(
+  from: string,
+  to: string,
+  todayNy: string,
+  onPrefetchRoute?: (href: string) => void
+): void {
+  void getCachedArchiveDays(from, to)
+    .then((res) => {
+      const unlockedRecent = res.days
+        .filter((day) => day.available && !day.locked && day.date !== todayNy)
+        .slice(-4);
+      for (const day of unlockedRecent) {
+        onPrefetchRoute?.(`/play/${encodeURIComponent(day.date)}`);
+        prefetchArchivePuzzle(day.date);
+      }
+    })
+    .catch(() => null);
 }
 
 export function prefetchHallOfFame(dates: string[], mode: GameMode = 'trail'): void {

@@ -32,6 +32,10 @@ export default function OverlayShell({
 }: OverlayShellProps) {
   const router = useRouter();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
   // Track if modal has ever been opened (for keep-mounted pattern)
   const [hasBeenOpened, setHasBeenOpened] = useState(open ?? true);
@@ -46,12 +50,22 @@ export default function OverlayShell({
     return () => router.push(closeHref ?? '/');
   }, [router, variant, closeHref, onClose]);
 
-  // Focus close button when opening
+  // Focus close button when opening and restore previous focus when closing
   useEffect(() => {
-    if (open !== false) {
+    if (open !== false && hasBeenOpened) {
+      if (!wasOpenRef.current) {
+        previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        wasOpenRef.current = true;
+      }
       closeButtonRef.current?.focus();
+    } else if (open === false && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+      previousFocusRef.current = null;
     }
-  }, [open]);
+  }, [open, hasBeenOpened]);
 
   // Escape key handler - only when open
   useEffect(() => {
@@ -63,6 +77,23 @@ export default function OverlayShell({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [defaultClose, open]);
+
+  // Replay the entrance animation each time a kept-mounted overlay opens
+  useEffect(() => {
+    if (open !== true || !hasBeenOpened || variant !== 'overlay') return;
+    const card = cardRef.current;
+    if (!card) return;
+    const targets = [card, ...card.querySelectorAll('*')];
+    for (const el of targets) {
+      if (!(el instanceof HTMLElement)) continue;
+      const name = getComputedStyle(el).animationName;
+      if (!name || name === 'none') continue;
+      if (el !== card && !/slideUp|fadeIn/.test(name)) continue;
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+    }
+  }, [open, hasBeenOpened, variant]);
 
   // Don't render until first opened (when using open prop)
   if (open !== undefined && !hasBeenOpened) {
@@ -77,6 +108,7 @@ export default function OverlayShell({
 
   return (
     <div
+      ref={backdropRef}
       className={containerClass} data-appearance={appearance}
       role="dialog"
       aria-modal={variant === 'overlay' ? 'true' : undefined}
@@ -84,7 +116,7 @@ export default function OverlayShell({
       aria-hidden={!isVisible}
       onClick={variant === 'overlay' && isVisible ? defaultClose : undefined}
     >
-      <div className={cardClass} onClick={(e) => e.stopPropagation()}>
+      <div ref={cardRef} className={cardClass} onClick={(e) => e.stopPropagation()}>
         <div className={styles.header}>
           <div className={styles.titleBlock}>
             <div className={styles.title}>{title}</div>

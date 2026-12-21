@@ -18,11 +18,6 @@
 .mainStat { display: grid; margin: 14px 0; }
 .mainStatValue { font-size: 2rem; font-weight: 800; line-height: 1.15; }
 .subStat { margin: -6px 0 14px; }
-.card:not(.cardInline) {
-  outline: 1.5px solid var(--action-green);
-  outline-offset: -1.5px;
-}
-.card[data-failed="true"] { outline-color: #be5555; }
 [data-failed="true"] .title {
   color: color-mix(in srgb, #df4242 68%, var(--color-text));
 }

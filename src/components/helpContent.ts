@@ -1,3 +1,5 @@
+import { TileType, type PuzzleData } from '@/game/types';
+
 // Practice is a fixed 9 × 8 board. Each position is 10 * row + column.
 // Only the positions a player can stop on need entries.
 export type Direction = 'up' | 'down' | 'left' | 'right';
@@ -11,6 +13,29 @@ type Step = {
 export const start = 11;
 export const goal = 34;
 export const arrow = 54;
+export function lessonPoint(position: number) {
+  return { x: position % 10, y: Math.floor(position / 10) };
+}
+
+const { WALL: W, ICE: I, START: S, GOAL: G, LEDGE_LEFT: L, GROUND: T } = TileType;
+export const lessonPuzzle: PuzzleData = {
+  width: 9,
+  height: 8,
+  start: lessonPoint(start),
+  goal: lessonPoint(goal),
+  optimalMoves: 4,
+  tiles: [
+    [W, W, W, W, W, W, W, W, W],
+    [W, S, I, I, I, I, I, I, W],
+    [W, W, W, W, W, W, W, I, W],
+    [W, W, W, W, G, W, W, I, W],
+    [W, W, W, W, I, W, W, I, W],
+    [W, I, I, I, L, I, I, T, W],
+    [W, W, W, W, I, W, W, I, W],
+    [W, W, W, W, W, W, W, W, W],
+  ],
+};
+
 export const steps: Record<number, Step> = {
   [start]: {
     title: 'Ice', hint: 'Swipe right. Ice carries you to the wall.',

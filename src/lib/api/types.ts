@@ -4,6 +4,7 @@ export type ApiError = {
 };
 
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type ArchiveViewMode = 'calendar' | 'list';
 
 export type UserProfile = {
   characterId: string;
@@ -13,6 +14,7 @@ export type UserProfile = {
 export type UserSettings = {
   theme: ThemePreference;
   leaderboardAutoSubmit: boolean;
+  archiveViewMode?: ArchiveViewMode;
 };
 
 export type UserStats = {
@@ -247,6 +249,16 @@ export type ResultsRecordRequest = {
   attemptScores?: number[];
   attempts?: ResultsAttempt[];
   isRecent?: boolean;
+  isArchive?: boolean;
+};
+
+export type FirstScoreSnapshot = {
+  completed: boolean;
+  timeMs: number | null;
+  attemptsUsed?: number | null;
+  moveCount?: number | null;
+  par?: number | null;
+  cleanPar?: boolean | null;
 };
 
 export type ResultsRecordResponse = {
@@ -264,6 +276,7 @@ export type ResultsRecordResponse = {
     attemptScores: number[] | null;
     attempts: ResultsAttempt[] | null;
     isRecent?: boolean;
+    firstResult?: FirstScoreSnapshot | null;
   };
 };
 
@@ -312,6 +325,7 @@ export type ResultsDayResponse = {
     attemptScores: number[] | null;
     attempts: ResultsAttempt[] | null;
     isRecent?: boolean;
+    firstResult?: FirstScoreSnapshot | null;
   } | null;
 };
 
@@ -326,6 +340,7 @@ export type ResultsHistoryRow = {
   attemptsUsed: number | null;
   attemptScores: number[] | null;
   isRecent: boolean;
+  firstResult?: FirstScoreSnapshot | null;
 };
 
 export type ResultsHistoryResponse = {
@@ -368,6 +383,7 @@ export type HallOfFamePodiumResponse = {
 export type SettingsUpdateRequest = Partial<{
   theme: ThemePreference;
   leaderboardAutoSubmit: boolean;
+  archiveViewMode: ArchiveViewMode;
 }>;
 
 export type SettingsUpdateResponse = {

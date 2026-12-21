@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
-import { resolveMeIdentity } from '@/lib/server/identity';
+import { getEntitlementsForUser, resolveMeIdentity } from '@/lib/server/identity';
 import { setGuestIdCookie } from '@/lib/server/cookies';
 import { jsonError, readJsonBody } from '@/lib/server/responses';
+import { archiveLocked, isArchiveDate } from '@/lib/archive';
+import { getNewYorkDateString, LAUNCH_DATE_NY } from '@/game/puzzleGenerator';
 import {
   isRecentNyDate,
   isResultMode,
   isTodayOrYesterdayNyDate,
   parseTrailResultPayload,
+  recordArchiveBestResult,
   recordDailyResult,
   recordGuestDailyResult,
   recordRecentResult,
@@ -32,6 +35,7 @@ type Body = {
   attemptScores?: number[];
   attempts?: unknown;
   isRecent?: boolean;
+  isArchive?: boolean;
 };
 
 function isValidNyDateString(value: string | null): value is string {
@@ -137,16 +141,34 @@ export async function POST(request: Request) {
   if (typeof body.completed !== 'boolean') {
     return jsonError(400, 'INVALID_COMPLETED', 'completed must be a boolean.');
   }
+  const wantsArchive = body.isArchive === true;
   const wantsRecent = body.isRecent === true;
   const isDailyDate = isTodayOrYesterdayNyDate(body.date);
-  if (!isDailyDate && !wantsRecent) {
-    return jsonError(400, 'DATE_NOT_ALLOWED', 'Only today or yesterday can be recorded.');
-  }
-  if (wantsRecent && !isDailyDate && !isRecentNyDate(body.date)) {
-    return jsonError(400, 'DATE_NOT_ALLOWED', 'Date is outside the recent puzzle window.');
-  }
-  if (wantsRecent && !me.userId) {
-    return jsonError(401, 'AUTH_REQUIRED', 'Sign in to record recent puzzles.');
+  if (wantsArchive) {
+    if (mode !== 'classic') {
+      return jsonError(400, 'INVALID_MODE', 'Archive results must use classic mode.');
+    }
+    const today = getNewYorkDateString();
+    if (!isArchiveDate(body.date) || body.date < LAUNCH_DATE_NY || body.date >= today) {
+      return jsonError(400, 'DATE_NOT_ALLOWED', 'Date is outside the archive window.');
+    }
+    if (!me.userId) {
+      return jsonError(401, 'AUTH_REQUIRED', 'Sign in to save archive bests.');
+    }
+    const entitled = (await getEntitlementsForUser(me.userId)).archiveAccess;
+    if (archiveLocked(body.date, today, entitled)) {
+      return jsonError(403, 'ENTITLEMENT_REQUIRED', 'Archive access required.');
+    }
+  } else {
+    if (!isDailyDate && !wantsRecent) {
+      return jsonError(400, 'DATE_NOT_ALLOWED', 'Only today or yesterday can be recorded.');
+    }
+    if (wantsRecent && !isDailyDate && !isRecentNyDate(body.date)) {
+      return jsonError(400, 'DATE_NOT_ALLOWED', 'Date is outside the recent puzzle window.');
+    }
+    if (wantsRecent && !me.userId) {
+      return jsonError(401, 'AUTH_REQUIRED', 'Sign in to record recent puzzles.');
+    }
   }
 
   let completed = body.completed;
@@ -206,8 +228,8 @@ export async function POST(request: Request) {
 
   try {
     const recorded = me.userId
-      ? (wantsRecent && !isDailyDate
-        ? await recordRecentResult(me.userId, {
+      ? (wantsArchive
+        ? await recordArchiveBestResult(me.userId, {
             date: body.date,
             mode,
             completed,
@@ -218,17 +240,29 @@ export async function POST(request: Request) {
             attemptScores,
             attempts,
           })
-        : await recordDailyResult(me.userId, {
-            date: body.date,
-            mode,
-            completed,
-            timeMs,
-            moveCount,
-            par,
-            attemptsUsed,
-            attemptScores,
-            attempts,
-          }))
+        : wantsRecent && !isDailyDate
+          ? await recordRecentResult(me.userId, {
+              date: body.date,
+              mode,
+              completed,
+              timeMs,
+              moveCount,
+              par,
+              attemptsUsed,
+              attemptScores,
+              attempts,
+            })
+          : await recordDailyResult(me.userId, {
+              date: body.date,
+              mode,
+              completed,
+              timeMs,
+              moveCount,
+              par,
+              attemptsUsed,
+              attemptScores,
+              attempts,
+            }))
       : await recordGuestDailyResult(me.guestId, {
           date: body.date,
           mode,
@@ -243,7 +277,7 @@ export async function POST(request: Request) {
 
     // Best-effort analytics: should never block gameplay or recording.
     // Use the persisted/returned result so duplicate/immutable trails cannot skew analytics.
-    if (!wantsRecent || isDailyDate) {
+    if (!wantsArchive && (!wantsRecent || isDailyDate)) {
       recordAnalyticsFinish(
         { date: body.date, playerId: me.guestId, userId: me.userId, mode },
         {

@@ -1,8 +1,11 @@
-import { COLORS, TileType, type Position, type PuzzleData } from '../types';
+import type { MovementConfig } from '../movement/types';
+import { drawInsetArrow } from './insetArrow';
+import { COLORS, TILE_SIZE, TileType, type Position, type PuzzleData } from '../types';
 
 export interface BoardGraphics {
   fillStyle(color: number, alpha?: number): unknown;
   fillRect(x: number, y: number, width: number, height: number): unknown;
+  fillEllipse(x: number, y: number, width: number, height: number): unknown;
   fillRoundedRect(x: number, y: number, width: number, height: number, radius: number): unknown;
   beginPath(): unknown;
   moveTo(x: number, y: number): unknown;
@@ -11,6 +14,7 @@ export interface BoardGraphics {
   fillPath(): unknown;
   lineStyle(width: number, color: number, alpha: number): unknown;
   strokePath(): unknown;
+  lineBetween(x1: number, y1: number, x2: number, y2: number): unknown;
   fillPoints(points: Position[], closeShape?: boolean): unknown;
 }
 
@@ -133,9 +137,7 @@ export function drawFloorCell(g: BoardGraphics, x: number, y: number, size: numb
 
 export function drawShallowBoard(g: BoardGraphics, puzzle: PuzzleData, origin: Position, size: number, screenSurface?: number, layer: 'all' | 'floor' | 'shadow' | 'walls' = 'all'): void {
   const s = size / 32;
-  const material = (color: number) => puzzle.variant === 'archive'
-    ? [16, 8, 0].reduce((tinted, shift) => tinted | Math.round(((color >> shift) & 255) * 0.88) << shift, 0)
-    : color;
+  const material = (color: number) => color;
   const width = puzzle.width * size;
   const height = puzzle.height * size;
   if (layer === 'all' || layer === 'floor') {
@@ -187,4 +189,53 @@ export function drawShallowBoard(g: BoardGraphics, puzzle: PuzzleData, origin: P
       g.strokePath();
     }
   }
+}
+
+export const TILE_FACE_LIFT = 3 * (TILE_SIZE / 32);
+
+export function watchBoardSurface(paint: (surface: number) => void): () => void {
+  const root = document.documentElement;
+  const repaint = () => {
+    const hex = getComputedStyle(root).getPropertyValue('--color-background').trim();
+    paint(/^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : COLORS.BACKGROUND);
+  };
+  repaint();
+  const observer = new MutationObserver(repaint);
+  observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  return () => observer.disconnect();
+}
+
+export function drawBoardFloor(
+  g: BoardGraphics, puzzle: PuzzleData, origin: Position, size: number, rules: MovementConfig
+): void {
+  drawShallowBoard(g, puzzle, origin, size, 0, 'floor');
+  puzzle.tiles.forEach((row, y) => row.forEach((tile, x) => {
+    drawFloorMarkings(g, tile, origin.x + x * size, origin.y + y * size, size, rules);
+  }));
+}
+
+export function drawTintedCell(
+  g: BoardGraphics, tile: TileType, x: number, y: number, size: number, color: number, rules: MovementConfig
+): void {
+  drawFloorCell(g, x, y, size, color);
+  drawFloorMarkings(g, tile, x, y, size, rules);
+}
+
+function drawFloorMarkings(
+  g: BoardGraphics, tile: TileType, x: number, y: number, size: number, rules: MovementConfig
+): void {
+  const s = size / 32;
+  if (tile === TileType.GROUND) {
+    g.lineStyle(1 * s, 0x31462f, 0.62);
+    g.lineBetween(x + 10 * s, y + 10 * s, x + 11.5 * s, y + 10.6 * s);
+    g.lineBetween(x + 20.5 * s, y + 14.5 * s, x + 19 * s, y + 15.1 * s);
+    g.lineBetween(x + 13.5 * s, y + 22.5 * s, x + 15 * s, y + 22 * s);
+  }
+  if (tile === TileType.ICE) {
+    g.lineStyle(0.8 * s, 0xffffff, 0.38);
+    g.lineBetween(x + size * 0.30, y + size * 0.66, x + size * 0.65, y + size * 0.31);
+    g.lineBetween(x + size * 0.59, y + size * 0.70, x + size * 0.75, y + size * 0.54);
+  }
+  const direction = rules.ledgeEntryRules.get(tile);
+  if (direction !== undefined) drawInsetArrow(g, x + size / 2, y + size / 2, size, direction);
 }

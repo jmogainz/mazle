@@ -9,3 +9,7 @@ prod forward 000006 000006 2026-10-31T00:12:28Z noop
 prod forward 000006 000006 2026-10-31T00:31:41Z noop
 prod forward 000006 000007 2026-12-17T23:08:22Z applied
 prod forward 000007 000008 2026-12-17T23:09:44Z applied
+# 2026-12-21 live schema_version observed at 000010 before manual forward migrations (ledger had lagged at 000008)
+prod forward 000010 000011 2026-12-21T01:10:00Z applied
+prod forward 000011 000012 2026-12-21T01:10:00Z applied
+prod forward 000012 000012 2026-12-21T01:16:41Z noop

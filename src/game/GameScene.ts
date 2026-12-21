@@ -26,6 +26,10 @@ import {
   iceMovementConfig,
   MovementConfig,
   positionKey,
+  PLAYER_MOTION,
+  getMoveTiming,
+  getMoveStretch,
+  getBumpScale,
 } from './movement';
 import { PENALTY_MS, DEFAULT_LIVES } from '@/constants';
 import { getSkinById, isSkinDisabled } from '@/lib/skins';
@@ -1325,39 +1329,26 @@ export class GameScene extends Phaser.Scene {
     const px = this.offsetX + finalPos.x * TILE_SIZE + TILE_SIZE / 2;
     const py = this.offsetY + finalPos.y * TILE_SIZE + TILE_SIZE / 2 - this.tileFaceLift;
 
-    const isSliding = path.length > 1;
-
     // Calculate movement vector
     const dx = px - this.player.x;
     const dy = py - this.player.y;
 
     // Timing
-    const duration = isSliding
-      ? 150 + (path.length - 1) * 60
-      : 120;
+    const timing = getMoveTiming(path.length);
+    const duration = timing.duration;
 
     // 1. Stretch during move (Speed)
     // We maintain this stretch for the entire duration of the move
-    let moveScaleX = 1;
-    let moveScaleY = 1;
-
-    // More subtle stretch (was 1.25/0.75)
-    if (Math.abs(dx) > Math.abs(dy)) {
-      // Moving Horizontal
-      moveScaleX = 1.15;
-      moveScaleY = 0.85;
-    } else {
-      // Moving Vertical
-      moveScaleX = 0.85;
-      moveScaleY = 1.15;
-    }
+    const stretch = getMoveStretch(dx, dy);
+    const moveScaleX = stretch.scaleX;
+    const moveScaleY = stretch.scaleY;
 
     // Apply stretch
     this.tweens.add({
       targets: this.player,
       scaleX: moveScaleX,
       scaleY: moveScaleY,
-      duration: 100,
+      duration: PLAYER_MOTION.stretchMs,
       ease: 'Quad.easeOut'
     });
 
@@ -1367,7 +1358,7 @@ export class GameScene extends Phaser.Scene {
       x: px,
       y: py,
       duration,
-      ease: isSliding ? 'Quad.out' : 'Back.out',
+      ease: timing.isSliding ? 'Quad.out' : 'Back.out',
       onComplete: () => {
         // 3. Impact & Snap Back
         // When we stop, we swap the scales to "Squash" against the wall
@@ -1381,9 +1372,9 @@ export class GameScene extends Phaser.Scene {
           targets: this.player,
           scaleX: 1,
           scaleY: 1,
-          duration: 500,
+          duration: PLAYER_MOTION.settleMs,
           ease: 'Elastic.out',
-          easeParams: [1.2, 0.6] // Tighter elastic snap
+          easeParams: [...PLAYER_MOTION.settleEaseParams] // Tighter elastic snap
         });
 
         onComplete();
@@ -1395,27 +1386,16 @@ export class GameScene extends Phaser.Scene {
     // Jelly Splash Effect
     // Squash against the wall we hit
 
-    let scaleX = 1;
-    let scaleY = 1;
-
-    // Impact deformation
-    // Hitting a vertical wall (UP/DOWN) -> Squash Y, Stretch X
-    if (dir === Direction.UP || dir === Direction.DOWN) {
-      scaleY = 0.6;
-      scaleX = 1.4;
-    }
-    // Hitting a horizontal wall (LEFT/RIGHT) -> Squash X, Stretch Y
-    else {
-      scaleX = 0.6;
-      scaleY = 1.4;
-    }
+    const bump = getBumpScale(dir);
+    const scaleX = bump.scaleX;
+    const scaleY = bump.scaleY;
 
     // Tween 1: Impact (Squash)
     this.tweens.add({
       targets: this.player,
       scaleX: scaleX,
       scaleY: scaleY,
-      duration: 100,
+      duration: PLAYER_MOTION.bumpMs,
       yoyo: true, // Go back to normal
       ease: 'Quad.easeOut',
       onComplete: () => {
@@ -1424,7 +1404,7 @@ export class GameScene extends Phaser.Scene {
           targets: this.player,
           scaleX: 1,
           scaleY: 1,
-          duration: 300,
+          duration: PLAYER_MOTION.bumpSettleMs,
           ease: 'Bounce.easeOut'
         });
       }

@@ -15,3 +15,15 @@ export {
 } from './simulateMove';
 
 export { iceMovementConfig } from './configs/ice';
+export {
+  PLAYER_MOTION,
+  backOut,
+  bounceOut,
+  easeMove,
+  elasticOut,
+  getBumpScale,
+  getMoveStretch,
+  getMoveTiming,
+  quadOut,
+} from './animation';
+export type { BumpDirection, MoveEase } from './animation';

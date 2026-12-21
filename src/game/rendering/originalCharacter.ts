@@ -2,8 +2,13 @@ import type { BoardGraphics } from './shallowBoard';
 import type { SkinCatalogEntry } from '@/lib/skins';
 import { COLORS } from '../types';
 
-export const PENGUIN = { src: '/assets/images/penguin.svg', scale: 0.816 } as const;
+export const PENGUIN = { src: '/assets/images/penguin.svg', scale: 0.816, aspect: 851 / 1024 } as const;
 export const ORIGINAL_CHARACTER_BOUNDS = { x: -9, y: -11, width: 18, height: 20, anchorY: 8, deformationHeight: 19, presenceScale: 1.12 } as const;
+
+export function penguinDrawSize(tileSize: number) {
+  const height = tileSize * PENGUIN.scale;
+  return { width: height * PENGUIN.aspect, height };
+}
 const PIXELS_PER_UNIT = 16;
 
 export function characterColors(skin: SkinCatalogEntry | null) {

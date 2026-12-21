@@ -1,11 +1,12 @@
 'use client';
 
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
-import HelpMaze, { place } from './HelpMaze';
+import { useEffect, useRef, useState } from 'react';
+import HelpMaze, { place, type HelpMotion } from './HelpMaze';
 import { TILE_FACE_LIFT } from '@/game/rendering/shallowBoard';
 import { useLessonMeasurement } from '@/lib/measurement/useLessonMeasurement'; // measurement-only
-import { GameMode, HINTS_ENABLED } from '@/game/types';
-import { arrow, Direction, goal, start, steps } from './helpContent';
+import { GameMode, HINTS_ENABLED, Direction as GameDirection } from '@/game/types';
+import { iceMovementConfig, simulateMove, getMoveTiming } from '@/game/movement';
+import { arrow, Direction, goal, lessonPoint, lessonPuzzle, start, steps } from './helpContent';
 import styles from './HelpModal.module.css';
 
 const keys: Record<string, Direction> = {
@@ -13,8 +14,6 @@ const keys: Record<string, Direction> = {
   w: 'up', a: 'left', s: 'down', d: 'right',
 };
 const directions = ['up', 'right', 'down', 'left'] as const;
-const SLIDE_MS = 230;
-const boardStyle = { '--slide-time': `${SLIDE_MS}ms` } as CSSProperties;
 const offsets = { up: -10, right: 1, down: 10, left: -1 };
 const labels = {
   up: 'Slide up ↑', right: 'Slide right →', down: 'Slide down ↓', left: 'Slide left ←',
@@ -35,11 +34,15 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
   const blockedUntil = useRef(0);
   const onCloseRef = useRef(onClose);
   const moveRef = useRef<(direction: Direction) => void>(() => {});
-  const [{ position, slide }, setPlayer] = useState({ position: start, slide: false });
+  const motionId = useRef(0);
+  const [position, setPosition] = useState(start);
+  const [motion, setMotion] = useState<HelpMotion>(null);
+  const [respawnKey, setRespawnKey] = useState(0);
+  const [landed, setLanded] = useState(true);
   const [rules, setRules] = useState(false);
   const [message, setMessage] = useState('');
   const [hint, setHint] = useState(false);
-  const solved = position === goal;
+  const solved = position === goal && landed;
   const step = steps[position];
   const action = hint ? 'up' : step.action;
   const progress = position === start ? 0 : position === 17 ? 1 : [57, 67].includes(position) ? 2 : solved ? 4 : 3;
@@ -76,32 +79,63 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
   }, []);
 
   // Only a legal move follows a corridor. Restarts and returns cancel any slide.
-  function placePlayer(to: number, slide = false) {
-    blockedUntil.current = slide ? performance.now() + SLIDE_MS : 0;
+  function placePlayer(to: number, animate = false) {
+    blockedUntil.current = animate ? Number.POSITIVE_INFINITY : 0;
     touch.current = null;
-    setPlayer({ position: to, slide });
+    motionId.current += 1;
+    setPosition(to);
+    setMotion(null);
+    setRespawnKey((key: number) => key + 1);
+    setLanded(true);
     lesson.jump(to === start); // measurement-only
     setHint(false);
     setRules(false);
     setMessage('');
   }
 
+  function handleMoveLand() {
+    blockedUntil.current = 0;
+    setLanded(true);
+  }
+
   function move(direction: Direction) {
     if (rules || solved || performance.now() < blockedUntil.current) return;
     const next = step.moves[direction];
     if (!next) {
+      motionId.current += 1;
+      setMotion({ id: motionId.current, kind: 'bump', direction });
       setMessage(position === 64 ? step.hint : 'That way is blocked. Try the suggested move.');
       return;
     }
     // The arrow buttons unmount on exit. Keep keyboard input in the lesson.
     if (position === arrow) heading.current?.focus({ preventScroll: true });
     lesson.move(next === goal); // measurement-only
-    placePlayer(next, true);
-    if (position === arrow && next === 57) setMessage('You went backwards! Slide left to get back on the arrow.');
+    const current = lessonPoint(position);
+    const destination = lessonPoint(next);
+    const gameDirection = {
+      up: GameDirection.UP, down: GameDirection.DOWN, left: GameDirection.LEFT, right: GameDirection.RIGHT,
+    }[direction];
+    const result = simulateMove(
+      lessonPuzzle.tiles, current, gameDirection, lessonPuzzle.width, lessonPuzzle.height, iceMovementConfig
+    );
+    const pathLength = result.valid && result.pos.x === destination.x && result.pos.y === destination.y
+      ? result.path?.length ?? 1
+      : Math.max(1, Math.abs(destination.x - current.x) + Math.abs(destination.y - current.y));
+    const timing = getMoveTiming(pathLength);
+    blockedUntil.current = Number.POSITIVE_INFINITY;
+    touch.current = null;
+    motionId.current += 1;
+    setPosition(next);
+    setMotion({ id: motionId.current, kind: 'slide', from: position, to: next, pathLength, timing });
+    setLanded(false);
+    setHint(false);
+    setRules(false);
+    setMessage(position === arrow && next === 57 ? 'You went backwards! Slide left to get back on the arrow.' : '');
   }
   moveRef.current = move;
 
   function advance() {
+    if (performance.now() < blockedUntil.current) return;
     if (rules || action === 'reset') return placePlayer(start);
     if (action === 'return') return placePlayer(arrow);
     if (action === 'hint') {
@@ -131,7 +165,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
           <button aria-label="Close" onClick={onClose}>×</button>
         </div>
         <p className={styles.controls}><strong>Reach the star in 4 moves</strong>Swipe or use the arrow keys or WASD.</p>
-        {!rules && <div className={styles.board} style={boardStyle}
+        {!rules && <div className={styles.board}
           onPointerDown={e => {
             if (!e.isPrimary || e.target !== e.currentTarget) return;
             touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -147,7 +181,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
               move(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up'));
             }
           }}>
-          <HelpMaze position={position} slide={slide} hint={hint} skinId={skinId} />
+          <HelpMaze position={position} motion={motion} respawnKey={respawnKey} hint={hint} skinId={skinId} onMoveLand={handleMoveLand} />
           {position === arrow && directions.map((direction, i) => (
             <button key={direction} aria-label={'Move ' + direction} style={place(arrow + offsets[direction])}
               onClick={() => move(direction)}>

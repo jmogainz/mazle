@@ -1325,7 +1325,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
       setHintsEnabled(enabled);
     }
     const storedMode = localStorage.getItem(STORAGE_KEYS.HINT_MODE);
-    if (storedMode === 'discovery' || storedMode === 'sequential') {
+    if (process.env.NODE_ENV !== 'production' && (storedMode === 'discovery' || storedMode === 'sequential')) {
       setHintMode(storedMode);
     }
     hintsPrefLoadedRef.current = true;

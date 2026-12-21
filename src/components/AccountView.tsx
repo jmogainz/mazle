@@ -96,7 +96,13 @@ function computeLocalAccountStats(history: ReturnType<typeof getGuestHistoryForA
   return { playedStreak, winStreak, totalPlayed, totalWins, avgSolveTimeMs };
 }
 
-function AccountView({ mode = 'trail' }: { mode?: GameMode }) {
+function AccountView({
+  mode = 'trail',
+  signInCallbackUrl,
+}: {
+  mode?: GameMode;
+  signInCallbackUrl?: string;
+}) {
   const cachedMe = useMemo(() => readCachedMe(mode), [mode]);
   const [meState, setMeState] = useState<LoadState<Awaited<ReturnType<typeof api.me>>>>(
     cachedMe ? { status: 'loaded', data: cachedMe } : { status: 'loading' }
@@ -391,13 +397,17 @@ function AccountView({ mode = 'trail' }: { mode?: GameMode }) {
         window.requestAnimationFrame(() => resolve());
       });
 
-      const callbackUrl =
-        typeof window !== 'undefined'
+      const isArchiveCallback =
+        typeof signInCallbackUrl === 'string' &&
+        (signInCallbackUrl === '/archive' || signInCallbackUrl.startsWith('/archive?'));
+      const callbackUrl = isArchiveCallback
+        ? signInCallbackUrl
+        : typeof window !== 'undefined'
           ? `${window.location.pathname}${window.location.search}${window.location.hash}`
           : '/';
       await signIn(provider, { callbackUrl });
     },
-    [refreshMe],
+    [signInCallbackUrl],
   );
 
   const handleSignOut = useCallback(async () => {

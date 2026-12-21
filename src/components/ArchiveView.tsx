@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { signIn } from 'next-auth/react';
 import { track } from '@/lib/measurement/client';
 import { api } from '@/lib/api';
 import type { ArchiveDaysResponse, ArchiveViewMode } from '@/lib/api/types';
@@ -23,6 +22,7 @@ import {
   readSessionArchiveResults,
 } from '@/lib/api/cached';
 import { LAUNCH_DATE_NY, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
+import { emitGameEvent } from '@/game/events';
 import { RECENT_PUZZLE_DAYS } from '@/constants';
 import type { DailyStats, GameMode } from '@/game/types';
 import {
@@ -193,6 +193,8 @@ type ArchiveViewProps = {
   initialPaywallDate?: string | null;
   initialCheckout?: string | null;
   onPaywallClose?: () => void;
+  /** True while an Account overlay is layered above this view. */
+  accountOpen?: boolean;
 };
 
 function ArchiveView({
@@ -207,6 +209,7 @@ function ArchiveView({
   initialPaywallDate = null,
   initialCheckout = null,
   onPaywallClose,
+  accountOpen = false,
 }: ArchiveViewProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -223,7 +226,10 @@ function ArchiveView({
     setHasMounted(true);
   }, []);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const accountWasOpenRef = useRef(false);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -395,6 +401,7 @@ function ArchiveView({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (accountOpen) return;
       if (checkoutState === 'pending') {
         e.preventDefault();
         e.stopPropagation();
@@ -419,7 +426,43 @@ function ArchiveView({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, checkoutState, paywallOpen, onPaywallClose, isArchiveRoute, handleClose]);
+  }, [isOpen, accountOpen, checkoutState, paywallOpen, onPaywallClose, isArchiveRoute, handleClose]);
+
+  // Keep Archive out of the tab/accessibility order while Account is layered above it.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    root.toggleAttribute('inert', accountOpen && isOpen);
+  }, [accountOpen, isOpen]);
+
+  // Restore focus to the paywall CTA and refresh account state after Account closes.
+  useEffect(() => {
+    if (!isOpen) {
+      accountWasOpenRef.current = false;
+      return;
+    }
+    if (accountOpen) {
+      accountWasOpenRef.current = true;
+      return;
+    }
+    if (!accountWasOpenRef.current) return;
+    accountWasOpenRef.current = false;
+    if (paywallOpen) {
+      accountTriggerRef.current?.focus({ preventScroll: true });
+    }
+    let cancelled = false;
+    fetchMeFresh(effectiveMode)
+      .then((me) => {
+        if (cancelled) return;
+        const nextScope = me.mode === 'user' && me.userId ? `user:${me.userId}` : 'guest';
+        setStorageScope(nextScope);
+        setMeState({ status: 'loaded', data: me });
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [accountOpen, effectiveMode, isOpen, paywallOpen]);
 
   // Read client caches before paint, after the deterministic server render.
   useLayoutEffect(() => {
@@ -804,16 +847,13 @@ function ArchiveView({
     }
   }, [isArchiveRoute, onPaywallClose]);
 
-  const handleSignIn = useCallback(
-    (provider: 'google' | 'apple') => {
-      const targetDate = paywallDate ?? requestedDate;
-      const callbackUrl = targetDate
-        ? `/archive?paywall=1&d=${encodeURIComponent(targetDate)}`
-        : '/archive?paywall=1';
-      signIn(provider, { callbackUrl });
-    },
-    [paywallDate, requestedDate]
-  );
+  const handleOpenAccount = useCallback(() => {
+    const targetDate = paywallDate ?? requestedDate;
+    const callbackUrl = targetDate && isArchiveDate(targetDate)
+      ? `/archive?paywall=1&d=${encodeURIComponent(targetDate)}`
+      : '/archive';
+    emitGameEvent('openAccount', { callbackUrl });
+  }, [paywallDate, requestedDate]);
 
   const handleCheckout = useCallback(async () => {
     const targetDate = paywallDate ?? requestedDate;
@@ -1112,11 +1152,12 @@ function ArchiveView({
 
   return (
     <div
+      ref={rootRef}
       className={containerClass}
       role="dialog"
       aria-modal={presentation === 'overlay' ? 'true' : undefined}
       aria-label="Archive"
-      aria-hidden={!isOpen}
+      aria-hidden={!isOpen || accountOpen}
       onClick={presentation === 'overlay' && isOpen ? handleClose : undefined}
     >
       <div className={cardClass} onClick={(e) => e.stopPropagation()}>
@@ -1281,35 +1322,14 @@ function ArchiveView({
                           {paywallBusy ? 'Opening checkout…' : 'Unlock archive'}
                         </button>
                       ) : (
-                        <div>
-                          <p className={styles.paywallSubtitle}>Sign in to keep access across devices.</p>
-                          <button
-                            type="button"
-                            className={styles.googleButton}
-                            onClick={() => handleSignIn('google')}
-                            disabled={paywallBusy}
-                          >
-                            <div className={styles.googleButtonContentWrapper}>
-                              <div className={styles.googleButtonIcon}>
-                                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" style={{ display: 'block' }}>
-                                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                                  <path fill="none" d="M0 0h48v48H0z"></path>
-                                </svg>
-                              </div>
-                              <span className={styles.googleButtonContents}>
-                                Continue with Google
-                              </span>
-                            </div>
-                          </button>
-                          {(process.env.NEXT_PUBLIC_APPLE_OIDC_ENABLED === '1' || process.env.NEXT_PUBLIC_APPLE_OIDC_ENABLED === 'true') && (
-                            <button type="button" className={styles.secondary} onClick={() => handleSignIn('apple')}>
-                              Continue with Apple
-                            </button>
-                          )}
-                        </div>
+                        <button
+                          ref={accountTriggerRef}
+                          type="button"
+                          className={styles.primary}
+                          onClick={handleOpenAccount}
+                        >
+                          Sign in to unlock
+                        </button>
                       )}
                     </div>
                   ) : (

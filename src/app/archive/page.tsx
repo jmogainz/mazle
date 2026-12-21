@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import ArchiveView from '@/components/ArchiveView';
+import ArchiveRouteClient from '@/components/ArchiveRouteClient';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +23,7 @@ export default async function ArchivePage({
   const initialTodayNy = getInitialTodayNy();
   return (
     <Suspense fallback={<div style={{ padding: '1rem' }}>Loading archive…</div>}>
-      <ArchiveView
+      <ArchiveRouteClient
         presentation="page"
         initialTodayNy={initialTodayNy}
         initialDate={d}

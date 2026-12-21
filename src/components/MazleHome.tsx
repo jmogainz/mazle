@@ -450,6 +450,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  const [accountSignInCallbackUrl, setAccountSignInCallbackUrl] = useState<string | undefined>(undefined);
   const [showArchive, setShowArchive] = useState(false);
   const [selectedBackend, setSelectedBackend] = useState<GeneratorBackend>('auto');
   const [lastUsedBackend, setLastUsedBackend] = useState<'rust-backend' | 'wasm' | null>(null);
@@ -2512,13 +2513,23 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
     return unsubscribe;
   }, [markSolutionShown]);
 
-  // Listen for openAccount event (from LeaderboardView "Sign in to submit" button)
+  // Listen for openAccount event (Leaderboard "Sign in to submit" and Archive paywall "Sign in to unlock")
   useEffect(() => {
-    const unsubscribe = onGameEvent('openAccount', () => {
+    const unsubscribe = onGameEvent('openAccount', (data) => {
+      // The intercepted/standalone /archive routes host their own Account overlay.
+      if (pathname === '/archive') return;
+      let callbackUrl: string | undefined;
+      if (data && typeof data === 'object' && 'callbackUrl' in data) {
+        const value = (data as { callbackUrl?: unknown }).callbackUrl;
+        if (typeof value === 'string' && (value === '/archive' || value.startsWith('/archive?'))) {
+          callbackUrl = value;
+        }
+      }
+      setAccountSignInCallbackUrl(callbackUrl);
       setShowAccount(true);
     });
     return unsubscribe;
-  }, []);
+  }, [pathname]);
 
   const requestWakeLock = useCallback(async () => {
     try {
@@ -3766,7 +3777,10 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
           }}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
           onOpenHallOfFame={() => setShowHallOfFame(true)}
-          onOpenAccount={() => setShowAccount(true)}
+          onOpenAccount={() => {
+            setAccountSignInCallbackUrl(undefined);
+            setShowAccount(true);
+          }}
           onOpenArchive={() => setShowArchive(true)}
           triggerButtonRef={menuButtonRef}
         />
@@ -3790,6 +3804,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
           onPaywallClose={() => setArchivePaywallDate(null)}
           mode="classic"
           open={showArchive}
+          accountOpen={showAccount}
           onClose={() => {
             setShowArchive(false);
             setArchivePaywallDate(null);
@@ -3820,9 +3835,12 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
             title="Account"
             // subtitle="Name, sign-in, settings"
             variant="overlay"
-            onClose={() => setShowAccount(false)}
+            onClose={() => {
+              setShowAccount(false);
+              setAccountSignInCallbackUrl(undefined);
+            }}
           >
-            <AccountView mode={playMode} />
+            <AccountView mode={playMode} signInCallbackUrl={accountSignInCallbackUrl} />
             <AdSlot placement="account" />
           </OverlayShell>
         )}
@@ -3893,6 +3911,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
               setShowUiDevModal(false);
             }}
             onOpenAccount={() => {
+              setAccountSignInCallbackUrl(undefined);
               setShowAccount(true);
               setShowUiDevModal(false);
             }}

@@ -616,6 +616,11 @@
   padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
 
+/* Page presentation has no Archive overlay stacking context, so keep the paywall below OverlayShell (z 1200). */
+.page .paywallBackdrop {
+  z-index: 1100;
+}
+
 .paywallCard {
   composes: card from './ResultSurface.module.css';
   --card-width: min(100%, 380px);
@@ -713,83 +718,6 @@
   }
 }
 
-/* Google Sign-In Button (Official Styles) */
-.googleButton {
-  -moz-user-select: none;
-  -webkit-user-select: none;
-  -ms-user-select: none;
-  user-select: none;
-  -webkit-appearance: none;
-  appearance: none;
-  background-color: #ffffff;
-  background-image: none;
-  border: 1px solid #747775;
-  -webkit-border-radius: 12px;
-  border-radius: 12px;
-  -webkit-box-sizing: border-box;
-  box-sizing: border-box;
-  color: #1f1f1f;
-  cursor: pointer;
-  font-family: var(--font-roboto), 'Roboto', arial, sans-serif;
-  font-size: 14px;
-  height: 40px;
-  letter-spacing: 0.25px;
-  outline: none;
-  overflow: hidden;
-  padding: 0 12px;
-  position: relative;
-  text-align: center;
-  -webkit-transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
-  transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
-  vertical-align: middle;
-  white-space: nowrap;
-  width: 100%;
-  max-width: 280px;
-  min-width: min-content;
-  display: flex;
-  align-items: center;
-  margin: 0 auto;
-}
-
-.googleButton:disabled {
-  cursor: default;
-  background-color: #ffffff61;
-  border-color: #1f1f1f1f;
-}
-
-.googleButton:disabled .googleButtonContents,
-.googleButton:disabled .googleButtonIcon {
-  opacity: 0.38;
-}
-
-.googleButtonContentWrapper {
-  display: flex;
-  align-items: center;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  height: 100%;
-  justify-content: space-between;
-  position: relative;
-  width: 100%;
-}
-
-.googleButtonIcon {
-  height: 20px;
-  margin-right: 12px;
-  min-width: 20px;
-  width: 20px;
-}
-
-.googleButtonContents {
-  -webkit-flex-grow: 1;
-  flex-grow: 1;
-  font-family: var(--font-roboto), 'Roboto', arial, sans-serif;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: top;
-}
-
 .skeletonCell,
 .skeletonNumber,
 .skeletonText,
@@ -844,10 +772,4 @@
   .puzzleNumber { min-width: 44px; }
   .skeletonNumber { width: 44px; }
   .replayButton { --button-padding: 6px; }
-}
-
-:global([data-theme='dark']) .googleButton {
-  background-color: var(--color-surface);
-  border-color: var(--color-secondary);
-  color: var(--color-text);
 }

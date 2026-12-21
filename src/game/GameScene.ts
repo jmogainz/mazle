@@ -1,11 +1,7 @@
-import { createBeveledStarCanvas, GOAL_SIZE } from './rendering/beveledStar';
 import {
   drawBoardFloor, drawShallowBoard, drawTintedCell, projectRoomVertex, roomCamera,
   TILE_FACE_LIFT, watchBoardSurface,
 } from './rendering/shallowBoard';
-import {
-  characterColors, createOriginalCharacterCanvas, drawPlayerShadow, originalCharacterFrame, PENGUIN,
-} from './rendering/originalCharacter';
 import * as Phaser from 'phaser';
 import {
   TileType,
@@ -26,47 +22,25 @@ import {
   iceMovementConfig,
   MovementConfig,
   positionKey,
-  PLAYER_MOTION,
-  getMoveTiming,
-  getMoveStretch,
-  getBumpScale,
 } from './movement';
 import { PENALTY_MS, DEFAULT_LIVES } from '@/constants';
-import { getSkinById, isSkinDisabled } from '@/lib/skins';
+import {
+  animatePlayerPath,
+  playBumpAnimation as playPlayerBumpAnimation,
+} from './movement/playerTweens';
+import {
+  createPlayerVisual,
+  drawPlayerGraphic,
+  normalizeCosmetics,
+  preloadPlayerAssets,
+  resolveCharacterShape,
+  resolvePlayerColors,
+} from './rendering/playerVisual';
+import { createGoalVisual, startGoalIdle } from './rendering/goalVisual';
 
 const GAME_FONT = '"Mazle Daily", system-ui, sans-serif';
 const numberFont = (size: number) => `700 ${size}px ${GAME_FONT}`;
 type NumberVariant = 'white' | 'red';
-
-function fnvHue(input: string): number {
-  let acc = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    acc ^= input.charCodeAt(i);
-    acc = Math.imul(acc, 16777619);
-  }
-  return ((acc % 360) + 360) % 360;
-}
-
-function hslToPhaserColor(h: number, s: number, l: number): number {
-  const hue = ((((h % 360) + 360) % 360) / 360);
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-
-  const hueToRgb = (t: number) => {
-    let tt = t;
-    if (tt < 0) tt += 1;
-    if (tt > 1) tt -= 1;
-    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
-    if (tt < 1 / 2) return q;
-    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
-    return p;
-  };
-
-  const r = Math.round(hueToRgb(hue + 1 / 3) * 255);
-  const g = Math.round(hueToRgb(hue) * 255);
-  const b = Math.round(hueToRgb(hue - 1 / 3) * 255);
-  return (r << 16) | (g << 8) | b;
-}
 
 export class GameScene extends Phaser.Scene {
   private puzzle!: PuzzleData;
@@ -184,9 +158,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   preload() {
-    // Preload SVG assets
-    this.load.svg('obsidian_char', '/assets/images/obsidian.svg', { width: 32, height: 32 });
-    this.load.svg('penguin_char', PENGUIN.src, { width: 32, height: 32 });
+    preloadPlayerAssets(this);
   }
 
   init(data: { puzzle: PuzzleData; cosmetics?: { characterId?: string | null; skinId?: string | null }; mode?: GameMode }) {
@@ -274,31 +246,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   private applyCosmetics(patch: { characterId?: string; skinId?: string }) {
-    const characterId = patch.characterId ?? this.cosmetics.characterId;
-    const skinId = patch.skinId ?? this.cosmetics.skinId;
-    const resolvedSkinId = typeof skinId === 'string' && skinId.length > 0 ? skinId : 'default';
-    this.cosmetics = {
-      characterId: typeof characterId === 'string' && characterId.length > 0 ? characterId : 'default',
-      skinId: isSkinDisabled(resolvedSkinId) ? 'default' : resolvedSkinId,
-    };
+    this.cosmetics = normalizeCosmetics(this.cosmetics, patch);
   }
 
   private resolveCharacterShape(): 'cube' | 'cylinder' | 'pyramid' {
-    const id = (this.cosmetics.characterId || 'default').toLowerCase();
-    if (id === 'cylinder') return 'cylinder';
-    if (id === 'pyramid') return 'pyramid';
-    return 'cube';
+    return resolveCharacterShape(this.cosmetics);
   }
 
   private resolvePlayerColors(): { face: number; edge: number } {
-    const skin = getSkinById(this.cosmetics.skinId);
-    if (skin) return characterColors(skin);
-
-    const hue = fnvHue(`${this.cosmetics.characterId}:${this.cosmetics.skinId}`);
-    return {
-      face: hslToPhaserColor(hue, 0.85, 0.60),
-      edge: hslToPhaserColor(hue, 0.85, 0.40),
-    };
+    return resolvePlayerColors(this.cosmetics);
   }
 
   private redrawPlayer() {
@@ -337,43 +293,15 @@ export class GameScene extends Phaser.Scene {
     const py = this.offsetY + this.puzzle.goal.y * TILE_SIZE + TILE_SIZE / 2;
     const FACE_LIFT = this.tileFaceLift; // raise visuals to sit on the top face of the 3D tile
 
-    this.goalSprite = this.add.container(px, py - FACE_LIFT);
-    this.goalSprite.setDepth(10); // Above hint tiles
+    const goal = createGoalVisual(this, px, py - FACE_LIFT);
+    this.goalSprite = goal.container;
 
-    const textureKey = 'mazle-beveled-goal-v1';
-    if (!this.textures.exists(textureKey)) this.textures.addCanvas(textureKey, createBeveledStarCanvas());
-    const face = this.add.image(0, 0, textureKey).setDisplaySize(GOAL_SIZE, GOAL_SIZE);
-    this.goalSprite.add(face);
-    const restScale = face.scaleX;
-
-    // Periodic Pulse & Spin Animation
-    this.time.addEvent({
-      delay: 2400,
-      loop: true,
-      callback: () => {
-        if (!this.goalSprite || !this.goalSprite.scene || this.gameState.isComplete) return;
-
-        // Spin
-        this.tweens.add({
-          targets: [face],
-          angle: 360,
-          duration: 1000,
-          ease: 'Cubic.easeInOut',
-          onComplete: () => {
-            face.angle = 0;
-          }
-        });
-
-        // Pulse
-        this.tweens.add({
-          targets: [face],
-          scale: restScale * 1.15,
-          duration: 500,
-          yoyo: true,
-          ease: 'Sine.easeInOut'
-        });
-      }
-    });
+    startGoalIdle(
+      this,
+      goal.face,
+      goal.restScale,
+      () => !!this.goalSprite && !!this.goalSprite.scene && !this.gameState.isComplete
+    );
   }
 
   private createPlayer() {
@@ -381,15 +309,10 @@ export class GameScene extends Phaser.Scene {
     const py = this.offsetY + this.puzzle.start.y * TILE_SIZE + TILE_SIZE / 2;
     const FACE_LIFT = this.tileFaceLift; // raise visuals to sit on the top face of the 3D tile
 
-    this.player = this.add.container(px, py - FACE_LIFT);
+    const visual = createPlayerVisual(this, px, py - FACE_LIFT, this.cosmetics);
+    this.player = visual.container;
     this.player.setDepth(20); // Above everything except flash overlay
-
-    const s = TILE_SIZE / 32;
-
-    // Classic little character with eyes (returns from pre-overhaul)
-    this.playerBody = this.add.graphics();
-    this.player.add(this.playerBody);
-    this.redrawPlayer();
+    this.playerBody = visual.body;
   }
 
   private drawCharacterGraphic(
@@ -397,108 +320,7 @@ export class GameScene extends Phaser.Scene {
     opts: { s: number; faceColor: number; edgeColor: number; shape: 'cube' | 'cylinder' | 'pyramid'; dead: boolean },
     targetContainer: Phaser.GameObjects.Container = this.player
   ) {
-    const { s, faceColor, edgeColor, shape, dead } = opts;
-    
-    targetContainer.getByName('cube_sprite')?.destroy();
-    // Clear any existing graphics
-    g.clear();
-    
-    // Remove any existing SVG sprite if we are switching back to procedural or refreshing
-    const existingSprite = targetContainer.getByName('obsidian_sprite');
-    if (existingSprite) {
-      existingSprite.destroy();
-    }
-    const existingPenguin = targetContainer.getByName('penguin_sprite');
-    if (existingPenguin) {
-      existingPenguin.destroy();
-    }
-
-    drawPlayerShadow(g, s);
-    if (this.cosmetics.skinId === 'obsidian') {
-      const sprite = this.add.image(0, 0, 'obsidian_char');
-      sprite.setName('obsidian_sprite');
-      sprite.setScale(s);
-      targetContainer.add(sprite);
-      return;
-    }
-
-    if (this.cosmetics.skinId === 'penguin') {
-      const sprite = this.add.image(0, 0, 'penguin_char');
-      sprite.setName('penguin_sprite');
-      sprite.setScale(s * PENGUIN.scale);
-      targetContainer.add(sprite);
-      return;
-    }
-
-    if (shape === 'cube') {
-      const key = `cube-${faceColor}-${edgeColor}-${dead}`;
-      if (!this.textures.exists(key)) this.textures.addCanvas(key, createOriginalCharacterCanvas(faceColor, edgeColor, dead));
-      const { width, height, y } = originalCharacterFrame(s);
-      const cube = this.add.image(0, y, key).setName('cube_sprite');
-      cube.setDisplaySize(width, height);
-      targetContainer.add(cube);
-      return;
-    }
-
-    if (shape === 'pyramid') {
-      const top = { x: 0, y: -12 * s };
-      const left = { x: -10 * s, y: 10 * s };
-      const right = { x: 10 * s, y: 10 * s };
-
-      g.fillStyle(faceColor);
-      g.fillTriangle(top.x, top.y, left.x, left.y, right.x, right.y);
-
-      g.lineStyle(1.25 * s, edgeColor, 1);
-      g.beginPath();
-      g.moveTo(top.x, top.y);
-      g.lineTo(left.x, left.y);
-      g.lineTo(right.x, right.y);
-      g.closePath();
-      g.strokePath();
-    } else {
-      const radius = shape === 'cylinder' ? 8 * s : 3 * s;
-      g.fillStyle(faceColor);
-      g.fillRoundedRect(-8 * s, -10 * s, 16 * s, 18 * s, radius);
-
-      g.lineStyle(1.25 * s, edgeColor, 1);
-      g.strokeRoundedRect(-8 * s, -10 * s, 16 * s, 18 * s, radius);
-
-      if (shape === 'cylinder') {
-        g.fillStyle(faceColor);
-        g.fillEllipse(0, -10 * s, 16 * s, 6 * s);
-        g.lineStyle(1.25 * s, edgeColor, 1);
-        g.strokeEllipse(0, -10 * s, 16 * s, 6 * s);
-      }
-    }
-
-    const eyeYOffset = shape === 'pyramid' ? 2 * s : 0;
-
-    if (!dead) {
-      g.fillStyle(0xffffff);
-      g.fillCircle(-3 * s, (-4 * s) + eyeYOffset, 3 * s);
-      g.fillCircle(3 * s, (-4 * s) + eyeYOffset, 3 * s);
-      g.fillStyle(0x000000);
-      g.fillCircle(-2 * s, (-4 * s) + eyeYOffset, 1.5 * s);
-      g.fillCircle(4 * s, (-4 * s) + eyeYOffset, 1.5 * s);
-      return;
-    }
-
-    // X eyes for dead marker
-    g.lineStyle(1.5 * s, 0xffffff, 1);
-    // Left eye X
-    g.beginPath();
-    g.moveTo(-5 * s, (-6 * s) + eyeYOffset);
-    g.lineTo(-1 * s, (-2 * s) + eyeYOffset);
-    g.moveTo(-1 * s, (-6 * s) + eyeYOffset);
-    g.lineTo(-5 * s, (-2 * s) + eyeYOffset);
-    g.strokePath();
-    // Right eye X
-    g.beginPath();
-    g.moveTo(1 * s, (-6 * s) + eyeYOffset);
-    g.lineTo(5 * s, (-2 * s) + eyeYOffset);
-    g.moveTo(5 * s, (-6 * s) + eyeYOffset);
-    g.lineTo(1 * s, (-2 * s) + eyeYOffset);
-    g.strokePath();
+    drawPlayerGraphic(this, targetContainer, g, { ...opts, skinId: this.cosmetics.skinId });
   }
 
   private drawDeadEyesOverlay(
@@ -1324,91 +1146,20 @@ export class GameScene extends Phaser.Scene {
   }
 
   private animatePath(path: Position[], onComplete: () => void) {
-    // "Jelly" Physics Animation
     const finalPos = path[path.length - 1];
     const px = this.offsetX + finalPos.x * TILE_SIZE + TILE_SIZE / 2;
     const py = this.offsetY + finalPos.y * TILE_SIZE + TILE_SIZE / 2 - this.tileFaceLift;
 
-    // Calculate movement vector
-    const dx = px - this.player.x;
-    const dy = py - this.player.y;
-
-    // Timing
-    const timing = getMoveTiming(path.length);
-    const duration = timing.duration;
-
-    // 1. Stretch during move (Speed)
-    // We maintain this stretch for the entire duration of the move
-    const stretch = getMoveStretch(dx, dy);
-    const moveScaleX = stretch.scaleX;
-    const moveScaleY = stretch.scaleY;
-
-    // Apply stretch
-    this.tweens.add({
-      targets: this.player,
-      scaleX: moveScaleX,
-      scaleY: moveScaleY,
-      duration: PLAYER_MOTION.stretchMs,
-      ease: 'Quad.easeOut'
-    });
-
-    // 2. Position Tween
-    this.tweens.add({
-      targets: this.player,
-      x: px,
-      y: py,
-      duration,
-      ease: timing.isSliding ? 'Quad.out' : 'Back.out',
-      onComplete: () => {
-        // 3. Impact & Snap Back
-        // When we stop, we swap the scales to "Squash" against the wall
-        // (Conservation of momentum: Length turns into Width)
-
-        // Swap scales for instant impact deformation
-        this.player.setScale(moveScaleY, moveScaleX);
-
-        // 4. Elastic Snap Recovery
-        this.tweens.add({
-          targets: this.player,
-          scaleX: 1,
-          scaleY: 1,
-          duration: PLAYER_MOTION.settleMs,
-          ease: 'Elastic.out',
-          easeParams: [...PLAYER_MOTION.settleEaseParams] // Tighter elastic snap
-        });
-
-        onComplete();
-      },
+    animatePlayerPath(this, this.player, {
+      targetX: px,
+      targetY: py,
+      pathLength: path.length,
+      onComplete,
     });
   }
 
   private playBumpAnimation(dir: Direction) {
-    // Jelly Splash Effect
-    // Squash against the wall we hit
-
-    const bump = getBumpScale(dir);
-    const scaleX = bump.scaleX;
-    const scaleY = bump.scaleY;
-
-    // Tween 1: Impact (Squash)
-    this.tweens.add({
-      targets: this.player,
-      scaleX: scaleX,
-      scaleY: scaleY,
-      duration: PLAYER_MOTION.bumpMs,
-      yoyo: true, // Go back to normal
-      ease: 'Quad.easeOut',
-      onComplete: () => {
-        // Tween 2: Wiggle/Settle (Elastic recovery)
-        this.tweens.add({
-          targets: this.player,
-          scaleX: 1,
-          scaleY: 1,
-          duration: PLAYER_MOTION.bumpSettleMs,
-          ease: 'Bounce.easeOut'
-        });
-      }
-    });
+    playPlayerBumpAnimation(this, this.player, dir);
   }
 
   private handleWin() {

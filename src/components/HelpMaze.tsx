@@ -1,362 +1,321 @@
-import { useLayoutEffect, useRef } from 'react';
-import { COLORS, TILE_SIZE } from '@/game/types';
-import { iceMovementConfig } from '@/game/movement';
+'use client';
+
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { goal } from './helpContent';
 import {
-  PLAYER_MOTION,
-  bounceOut,
-  easeMove,
-  elasticOut,
-  getBumpScale,
-  getMoveStretch,
-  quadOut,
-  type BumpDirection,
-  type MoveEase,
-} from '@/game/movement/animation';
-import { canvasGraphics } from '@/game/rendering/canvasGraphics';
-import { createBeveledStarCanvas, GOAL_SIZE } from '@/game/rendering/beveledStar';
-import {
-  characterColors, createOriginalCharacterCanvas, drawPlayerShadow, originalCharacterFrame, penguinDrawSize, PENGUIN,
-} from '@/game/rendering/originalCharacter';
-import {
-  drawBoardFloor, drawShallowBoard, drawTintedCell, ROOM_MATERIALS, TILE_FACE_LIFT, watchBoardSurface,
-} from '@/game/rendering/shallowBoard';
-import { getSkinById, isSkinDisabled } from '@/lib/skins';
-import { arrow, goal, lessonPoint, lessonPuzzle } from './helpContent';
-import styles from './HelpModal.module.css';
+  place,
+  type HelpMazePhaserProps,
+  type HelpMazeProps,
+  type HelpMotion,
+} from './helpMazeTypes';
+import styles from './HelpMaze.module.css';
 
-const origin = { x: 0, y: 0 };
-const width = lessonPuzzle.width * TILE_SIZE;
-const height = lessonPuzzle.height * TILE_SIZE;
-const RESPAWN_MS = 160;
-const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export { place };
+export type { HelpMotion };
 
-let penguinSprite: HTMLImageElement | null = null;
+const IMPORT_TIMEOUT_MS = 8000;
 
-export type HelpMotion =
-  | { id: number; kind: 'slide'; from: number; to: number; pathLength: number; timing: { duration: number; isSliding: boolean; ease: MoveEase } }
-  | { id: number; kind: 'bump'; direction: BumpDirection }
-  | null;
+type RendererMode = 'loading' | 'phaser' | 'legacy' | 'error';
 
-export function place(position: number, lift = 0) {
-  const { x, y } = lessonPoint(position);
-  return {
-    left: `${(x + 0.5) * 100 / lessonPuzzle.width}%`,
-    top: `${((y + 0.5) * TILE_SIZE - lift) * 100 / height}%`,
-  };
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
-function paintGoal(canvas: HTMLCanvasElement | null) {
-  if (!canvas) return;
-  const offset = (TILE_SIZE - GOAL_SIZE) / 2;
-  canvas.getContext('2d')?.drawImage(createBeveledStarCanvas(), offset, offset, GOAL_SIZE, GOAL_SIZE);
-}
+export default function HelpMaze({
+  position,
+  motion,
+  respawnKey,
+  hint,
+  skinId,
+  onMoveLand,
+}: HelpMazeProps) {
+  const [attempt, setAttempt] = useState(0);
+  const [phaserComp, setPhaserComp] = useState<ComponentType<HelpMazePhaserProps> | null>(null);
+  const [legacyComp, setLegacyComp] = useState<ComponentType<HelpMazeProps> | null>(null);
+  const [mode, setMode] = useState<RendererMode>('loading');
+  const [phaserReady, setPhaserReady] = useState(false);
+  const [solved, setSolved] = useState(false);
 
-type HelpMazeProps = {
-  position: number;
-  motion: HelpMotion;
-  respawnKey: number;
-  hint: boolean;
-  skinId?: string | null;
-  onMoveLand?: () => void;
-};
-
-type BoardMetrics = { pitch: number; lift: number; boxWidth: number; boxHeight: number };
-
-function measureBoard(canvas: HTMLCanvasElement, board: HTMLElement): BoardMetrics {
-  const pitch = board.clientWidth / lessonPuzzle.width;
-  const style = getComputedStyle(canvas);
-  return {
-    pitch,
-    lift: TILE_FACE_LIFT * pitch / TILE_SIZE,
-    boxWidth: parseFloat(style.width) || pitch,
-    boxHeight: parseFloat(style.height) || pitch,
-  };
-}
-
-function centerOf(position: number, metrics: BoardMetrics) {
-  const { x, y } = lessonPoint(position);
-  return { x: (x + 0.5) * metrics.pitch, y: (y + 0.5) * metrics.pitch - metrics.lift };
-}
-
-function applyPlayer(
-  canvas: HTMLCanvasElement,
-  metrics: BoardMetrics,
-  centerX: number,
-  centerY: number,
-  scaleX: number,
-  scaleY: number,
-  opacity?: number
-) {
-  const left = centerX - metrics.boxWidth / 2;
-  const top = centerY - metrics.boxHeight / 2;
-  canvas.style.transform = `translate3d(${left}px, ${top}px, 0) scale(${scaleX}, ${scaleY})`;
-  canvas.style.opacity = opacity === undefined ? '' : String(opacity);
-}
-
-export default function HelpMaze({ position, motion, respawnKey, hint, skinId, onMoveLand }: HelpMazeProps) {
-  const floor = useRef<HTMLCanvasElement>(null);
-  const walls = useRef<HTMLCanvasElement>(null);
-  const player = useRef<HTMLCanvasElement>(null);
-  const scaleRef = useRef({ x: 1, y: 1 });
-  const positionRef = useRef(position);
-  const initialRespawnRef = useRef(respawnKey);
+  const mountedRef = useRef(true);
+  const attemptRef = useRef(attempt);
+  attemptRef.current = attempt;
+  const motionRef = useRef(motion);
+  motionRef.current = motion;
   const onMoveLandRef = useRef(onMoveLand);
-  positionRef.current = position;
   onMoveLandRef.current = onMoveLand;
 
-  useLayoutEffect(() => {
-    const ctx = floor.current?.getContext('2d');
-    if (ctx) drawBoardFloor(canvasGraphics(ctx), lessonPuzzle, origin, TILE_SIZE, iceMovementConfig);
+  const lastDispatchedMotionIdRef = useRef<number | null>(null);
+  const lastLandedMotionIdRef = useRef<number | null>(null);
+  const pendingTimerRef = useRef<number | null>(null);
+  const pendingTimerMotionIdRef = useRef<number | null>(null);
+  const fallbackStartedRef = useRef(false);
+  const legacyBlockedMotionIdRef = useRef<number | null>(null);
+
+  const clearPendingLandTimer = useCallback(() => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    pendingTimerMotionIdRef.current = null;
   }, []);
 
-  useLayoutEffect(() => {
-    if (!hint) return;
-    const ctx = floor.current?.getContext('2d');
-    if (!ctx) return;
-    const g = canvasGraphics(ctx);
-    const stop = lessonPoint(arrow);
-    function paintPath(arrowColor: number, iceColor: number) {
-      for (let y = stop.y; y > lessonPuzzle.goal.y; y--) {
-        const color = y === stop.y ? arrowColor : iceColor;
-        drawTintedCell(g, lessonPuzzle.tiles[y][stop.x], stop.x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, color, iceMovementConfig);
-      }
-    }
-    paintPath(COLORS.HINT_TILE_FACE, COLORS.HINT_PATH_FACE);
-    return () => paintPath(ROOM_MATERIALS.ledge, ROOM_MATERIALS.ice);
-  }, [hint]);
+  const deliverMoveLand = useCallback(
+    (motionId: number, to: number) => {
+      if (!mountedRef.current) return;
+      if (lastLandedMotionIdRef.current === motionId) return;
+      const current = motionRef.current;
+      if (!current || current.kind !== 'slide' || current.id !== motionId) return;
+      lastLandedMotionIdRef.current = motionId;
+      clearPendingLandTimer();
+      if (to === goal) setSolved(true);
+      onMoveLandRef.current?.();
+    },
+    [clearPendingLandTimer]
+  );
 
-  useLayoutEffect(() => {
-    const ctx = walls.current?.getContext('2d');
-    if (!ctx) return;
-    const g = canvasGraphics(ctx);
-    return watchBoardSurface(surface => {
-      ctx.clearRect(0, 0, width, height);
-      drawShallowBoard(g, lessonPuzzle, origin, TILE_SIZE, surface, 'walls');
-    });
+  const resolvePendingLanding = useCallback(() => {
+    const current = motionRef.current;
+    if (current?.kind === 'slide' && lastLandedMotionIdRef.current !== current.id) {
+      deliverMoveLand(current.id, current.to);
+    }
+  }, [deliverMoveLand]);
+
+  const handleMotionStart = useCallback(
+    (id: number) => {
+      lastDispatchedMotionIdRef.current = id;
+      if (pendingTimerMotionIdRef.current === id) clearPendingLandTimer();
+    },
+    [clearPendingLandTimer]
+  );
+
+  const handlePhaserMoveLand = useCallback(
+    (id: number) => {
+      const current = motionRef.current;
+      if (current?.kind !== 'slide' || current.id !== id) return;
+      deliverMoveLand(id, current.to);
+    },
+    [deliverMoveLand]
+  );
+
+  const handleLegacyMoveLand = useCallback(() => {
+    const current = motionRef.current;
+    if (current?.kind !== 'slide') return;
+    deliverMoveLand(current.id, current.to);
+  }, [deliverMoveLand]);
+
+  const beginLegacyFallback = useCallback(() => {
+    if (fallbackStartedRef.current) return;
+    fallbackStartedRef.current = true;
+    setPhaserComp(null);
+    setPhaserReady(false);
+    setMode('loading');
+    const failedAttempt = attemptRef.current;
+    withTimeout(import('./HelpMazeLegacy'), IMPORT_TIMEOUT_MS, 'Help legacy load timeout')
+      .then((mod) => {
+        if (!mountedRef.current || attemptRef.current !== failedAttempt) return;
+        const current = motionRef.current;
+        let blockedId: number | null = null;
+        if (current) {
+          if (current.kind === 'slide' && lastLandedMotionIdRef.current === current.id) {
+            blockedId = current.id;
+          }
+          if (current.kind === 'bump' && lastDispatchedMotionIdRef.current === current.id) {
+            blockedId = current.id;
+          }
+        }
+        legacyBlockedMotionIdRef.current = blockedId;
+        setLegacyComp(() => mod.default);
+        setMode('legacy');
+      })
+      .catch(() => {
+        if (!mountedRef.current || attemptRef.current !== failedAttempt) return;
+        setMode('error');
+        resolvePendingLanding();
+      });
+  }, [resolvePendingLanding]);
+
+  const handlePhaserError = useCallback(() => {
+    if (!mountedRef.current) return;
+    const current = motionRef.current;
+    if (current?.kind === 'slide' && lastDispatchedMotionIdRef.current === current.id) {
+      lastDispatchedMotionIdRef.current = null;
+    }
+    if (current?.kind === 'bump') {
+      lastDispatchedMotionIdRef.current = current.id;
+    }
+    beginLegacyFallback();
+  }, [beginLegacyFallback]);
+
+  const handlePhaserReady = useCallback(() => {
+    if (!mountedRef.current) return;
+    setPhaserReady(true);
   }, []);
 
-  useLayoutEffect(() => {
-    const canvas = player.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-    let cancelled = false;
-    const scale = TILE_SIZE / 32;
-    const skin = isSkinDisabled(skinId) ? null : getSkinById(skinId);
-    const draw = () => {
-      if (cancelled) return;
-      ctx.setTransform(1, 0, 0, 1, TILE_SIZE / 2, TILE_SIZE / 2);
-      ctx.clearRect(-TILE_SIZE / 2, -TILE_SIZE / 2, TILE_SIZE, TILE_SIZE);
-      drawPlayerShadow(canvasGraphics(ctx), scale);
-      if (skin?.id === 'penguin') {
-        if (!penguinSprite) {
-          penguinSprite = new Image();
-          penguinSprite.src = PENGUIN.src;
-        }
-        if (penguinSprite.complete && penguinSprite.naturalWidth > 0) {
-          const { width: w, height: h } = penguinDrawSize(TILE_SIZE);
-          ctx.drawImage(penguinSprite, -w / 2, -h / 2, w, h);
-        }
-      } else {
-        const { face, edge } = characterColors(skin);
-        const sprite = createOriginalCharacterCanvas(face, edge);
-        const frame = originalCharacterFrame(scale);
-        ctx.drawImage(sprite, -frame.width / 2, frame.y - frame.height / 2, frame.width, frame.height);
-      }
-    };
-    draw();
-    if (skin?.id === 'penguin' && penguinSprite && !penguinSprite.complete) {
-      const onLoad = () => draw();
-      penguinSprite.addEventListener('load', onLoad, { once: true });
-      return () => {
-        cancelled = true;
-        penguinSprite?.removeEventListener('load', onLoad);
-      };
-    }
-    return () => { cancelled = true; };
-  }, [skinId]);
-
-  useLayoutEffect(() => {
-    const canvas = player.current;
-    const board = canvas?.parentElement;
-    if (!canvas || !board) return;
-    let raf: number | null = null;
-    let settleRaf: number | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let active = false;
-    let metrics = measureBoard(canvas, board);
-
-    const cancel = () => {
-      if (raf !== null) cancelAnimationFrame(raf);
-      if (settleRaf !== null) cancelAnimationFrame(settleRaf);
-      raf = null;
-      settleRaf = null;
-    };
-
-    const rest = (pos = positionRef.current) => {
-      cancel();
-      active = false;
-      metrics = measureBoard(canvas, board);
-      const center = centerOf(pos, metrics);
-      scaleRef.current = { x: 1, y: 1 };
-      applyPlayer(canvas, metrics, center.x, center.y, 1, 1);
-    };
-
-    const land = () => onMoveLandRef.current?.();
-
-    const run = () => {
-      cancel();
-      active = false;
-      metrics = measureBoard(canvas, board);
-      const reduced = prefersReducedMotion();
-      if (!motion) {
-        if (respawnKey !== initialRespawnRef.current) {
-          if (reduced) {
-            rest(position);
-            return;
-          }
-          active = true;
-          const center = centerOf(position, metrics);
-          let start: number | null = null;
-          const tick = (now: number) => {
-            if (start === null) start = now;
-            const t = Math.min(Math.max(0, now - start) / RESPAWN_MS, 1);
-            const eased = quadOut(t);
-            const scale = 0.65 + 0.35 * eased;
-            const opacity = 0.4 + 0.6 * eased;
-            scaleRef.current = { x: scale, y: scale };
-            applyPlayer(canvas, metrics, center.x, center.y, scale, scale, opacity);
-            if (t < 1) raf = requestAnimationFrame(tick);
-            else rest(position);
-          };
-          raf = requestAnimationFrame(tick);
-          return;
-        }
-        rest(position);
-        return;
-      }
-
-      if (motion.kind === 'bump') {
-        if (reduced) {
-          rest(position);
-          return;
-        }
-        active = true;
-        const center = centerOf(position, metrics);
-        const base = { ...scaleRef.current };
-        const target = getBumpScale(motion.direction);
-        let start: number | null = null;
-        const tick = (now: number) => {
-          if (start === null) start = now;
-          const elapsed = Math.max(0, now - start);
-          let sx = base.x;
-          let sy = base.y;
-          if (elapsed <= PLAYER_MOTION.bumpMs) {
-            const k = quadOut(Math.min(elapsed / PLAYER_MOTION.bumpMs, 1));
-            sx = base.x + (target.scaleX - base.x) * k;
-            sy = base.y + (target.scaleY - base.y) * k;
-          } else if (elapsed <= PLAYER_MOTION.bumpMs * 2) {
-            const k = quadOut(Math.min((elapsed - PLAYER_MOTION.bumpMs) / PLAYER_MOTION.bumpMs, 1));
-            sx = target.scaleX + (base.x - target.scaleX) * k;
-            sy = target.scaleY + (base.y - target.scaleY) * k;
-          } else if (elapsed <= PLAYER_MOTION.bumpMs * 2 + PLAYER_MOTION.bumpSettleMs) {
-            const k = bounceOut(Math.min((elapsed - PLAYER_MOTION.bumpMs * 2) / PLAYER_MOTION.bumpSettleMs, 1));
-            sx = base.x + (1 - base.x) * k;
-            sy = base.y + (1 - base.y) * k;
-          }
-          scaleRef.current = { x: sx, y: sy };
-          applyPlayer(canvas, metrics, center.x, center.y, sx, sy);
-          if (elapsed < PLAYER_MOTION.bumpMs * 2 + PLAYER_MOTION.bumpSettleMs) raf = requestAnimationFrame(tick);
-          else rest(position);
-        };
-        raf = requestAnimationFrame(tick);
-        return;
-      }
-
-      const startCenter = centerOf(motion.from, metrics);
-      const endCenter = centerOf(motion.to, metrics);
-      const dx = endCenter.x - startCenter.x;
-      const dy = endCenter.y - startCenter.y;
-      const stretch = getMoveStretch(dx, dy);
-      const duration = motion.timing.duration;
-      if (reduced) {
-        scaleRef.current = { x: 1, y: 1 };
-        applyPlayer(canvas, metrics, endCenter.x, endCenter.y, 1, 1);
-        land();
-        return;
-      }
-      active = true;
-      const startScale = { ...scaleRef.current };
-      let start: number | null = null;
-      let landed = false;
-
-      const beginSettle = () => {
-        scaleRef.current = { x: stretch.scaleY, y: stretch.scaleX };
-        applyPlayer(canvas, metrics, endCenter.x, endCenter.y, scaleRef.current.x, scaleRef.current.y);
-        land();
-        let settleStart: number | null = null;
-        const settleTick = (now: number) => {
-          if (settleStart === null) settleStart = now;
-          const t = Math.min(Math.max(0, now - settleStart) / PLAYER_MOTION.settleMs, 1);
-          const k = elasticOut(t);
-          const sx = stretch.scaleY + (1 - stretch.scaleY) * k;
-          const sy = stretch.scaleX + (1 - stretch.scaleX) * k;
-          scaleRef.current = { x: sx, y: sy };
-          applyPlayer(canvas, metrics, endCenter.x, endCenter.y, sx, sy);
-          if (t < 1) settleRaf = requestAnimationFrame(settleTick);
-          else {
-            scaleRef.current = { x: 1, y: 1 };
-            applyPlayer(canvas, metrics, endCenter.x, endCenter.y, 1, 1);
-            active = false;
-          }
-        };
-        settleRaf = requestAnimationFrame(settleTick);
-      };
-
-      const tick = (now: number) => {
-        active = true;
-        if (start === null) start = now;
-        const elapsed = Math.max(0, now - start);
-        const t = Math.min(elapsed / duration, 1);
-        const p = easeMove(t, motion.timing.ease);
-        const cx = startCenter.x + (endCenter.x - startCenter.x) * p;
-        const cy = startCenter.y + (endCenter.y - startCenter.y) * p;
-        const stretchT = Math.min(elapsed, PLAYER_MOTION.stretchMs) / PLAYER_MOTION.stretchMs;
-        const stretchK = quadOut(stretchT);
-        const sx = startScale.x + (stretch.scaleX - startScale.x) * stretchK;
-        const sy = startScale.y + (stretch.scaleY - startScale.y) * stretchK;
-        scaleRef.current = { x: sx, y: sy };
-        applyPlayer(canvas, metrics, cx, cy, sx, sy);
-        if (!landed && elapsed >= duration) {
-          landed = true;
-          raf = null;
-          beginSettle();
-          return;
-        }
-        raf = requestAnimationFrame(tick);
-      };
-      raf = requestAnimationFrame(tick);
-    };
-
-    run();
-    resizeObserver = new ResizeObserver(() => {
-      if (!active) rest(positionRef.current);
-    });
-    resizeObserver.observe(board);
+  useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      cancel();
-      resizeObserver?.disconnect();
+      mountedRef.current = false;
+      clearPendingLandTimer();
+      // Unmounting during a slide (e.g. Quick rules) must still unlock
+      // HelpModal's blockedUntil by resolving the pending landing once.
+      const current = motionRef.current;
+      if (current?.kind === 'slide' && lastLandedMotionIdRef.current !== current.id) {
+        lastLandedMotionIdRef.current = current.id;
+        onMoveLandRef.current?.();
+      }
     };
-  }, [motion, respawnKey]);
+  }, [clearPendingLandTimer]);
+
+  useEffect(() => {
+    const failedAttempt = attempt;
+    let cancelled = false;
+    fallbackStartedRef.current = false;
+    legacyBlockedMotionIdRef.current = null;
+    setPhaserComp(null);
+    setLegacyComp(null);
+    setPhaserReady(false);
+    setMode('loading');
+
+    withTimeout(import('./HelpMazePhaser'), IMPORT_TIMEOUT_MS, 'Help Phaser load timeout')
+      .then((mod) => {
+        if (cancelled || !mountedRef.current || attemptRef.current !== failedAttempt) return;
+        setPhaserComp(() => mod.default);
+        setMode('phaser');
+      })
+      .catch(() => {
+        if (cancelled || !mountedRef.current || attemptRef.current !== failedAttempt) return;
+        beginLegacyFallback();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt, beginLegacyFallback]);
+
+  useEffect(() => {
+    setSolved(false);
+    clearPendingLandTimer();
+  }, [respawnKey, clearPendingLandTimer]);
+
+  useEffect(() => {
+    if (motion?.kind === 'slide') setSolved(false);
+  }, [motion]);
+
+  // Deterministic landing when a slide is pending before any renderer starts it.
+  useEffect(() => {
+    if (!motion || motion.kind !== 'slide') {
+      clearPendingLandTimer();
+      return;
+    }
+    if (lastLandedMotionIdRef.current === motion.id) {
+      clearPendingLandTimer();
+      return;
+    }
+    if (mode === 'legacy' && legacyComp) {
+      // The legacy renderer starts slides in its layout effect and owns landing.
+      lastDispatchedMotionIdRef.current = motion.id;
+      clearPendingLandTimer();
+      return;
+    }
+    if (lastDispatchedMotionIdRef.current === motion.id) {
+      clearPendingLandTimer();
+      return;
+    }
+    if (pendingTimerMotionIdRef.current === motion.id && pendingTimerRef.current !== null) {
+      return;
+    }
+    clearPendingLandTimer();
+    const motionId = motion.id;
+    const to = motion.to;
+    pendingTimerMotionIdRef.current = motionId;
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingTimerRef.current = null;
+      pendingTimerMotionIdRef.current = null;
+      if (!mountedRef.current) return;
+      const current = motionRef.current;
+      if (!current || current.kind !== 'slide' || current.id !== motionId) return;
+      if (lastLandedMotionIdRef.current === motionId) return;
+      deliverMoveLand(motionId, to);
+    }, motion.timing.duration + 16);
+  }, [motion, mode, legacyComp, phaserReady, deliverMoveLand, clearPendingLandTimer]);
+
+  const retry = useCallback(() => {
+    if (!mountedRef.current) return;
+    const current = motionRef.current;
+    if (current?.kind === 'bump') lastDispatchedMotionIdRef.current = current.id;
+    clearPendingLandTimer();
+    setLegacyComp(null);
+    setPhaserComp(null);
+    setPhaserReady(false);
+    setMode('loading');
+    setAttempt((value) => value + 1);
+  }, [clearPendingLandTimer]);
+
+  const phaserMotion: HelpMotion =
+    motion &&
+    lastLandedMotionIdRef.current !== motion.id &&
+    lastDispatchedMotionIdRef.current !== motion.id
+      ? motion
+      : null;
+  const legacyMotion: HelpMotion =
+    motion &&
+    motion.id !== legacyBlockedMotionIdRef.current &&
+    lastLandedMotionIdRef.current !== motion.id
+      ? motion
+      : null;
+  const LegacyRenderer = legacyComp;
+  const PhaserRenderer = phaserComp;
 
   return (
-    <>
-      <canvas ref={floor} width={width} height={height} role="img"
-        aria-label="Ice leads right, down to tan ground, then left to an arrow below the star." />
-      <canvas ref={paintGoal} className={styles.goal} style={place(goal, TILE_FACE_LIFT)}
-        width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />
-      <canvas ref={player} className={styles.player}
-        width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />
-      <canvas ref={walls} className={styles.walls} width={width} height={height} aria-hidden="true" />
-    </>
+    <div className={styles.root}>
+      {mode === 'legacy' && LegacyRenderer ? (
+        <LegacyRenderer
+          position={position}
+          motion={legacyMotion}
+          respawnKey={respawnKey}
+          hint={hint}
+          skinId={skinId}
+          onMoveLand={handleLegacyMoveLand}
+        />
+      ) : mode === 'error' ? (
+        <div className={styles.error} role="alert">
+          <p>Practice board couldn&apos;t load.</p>
+          <button type="button" className={styles.retry} onClick={retry}>
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
+          {PhaserRenderer && (
+            <PhaserRenderer
+              position={position}
+              motion={phaserMotion}
+              respawnKey={respawnKey}
+              hint={hint}
+              skinId={skinId}
+              active={phaserReady}
+              solved={solved}
+              onReady={handlePhaserReady}
+              onMotionStart={handleMotionStart}
+              onMoveLand={handlePhaserMoveLand}
+              onError={handlePhaserError}
+            />
+          )}
+          {!phaserReady && <div className={styles.placeholder} aria-hidden="true" />}
+        </>
+      )}
+    </div>
   );
 }

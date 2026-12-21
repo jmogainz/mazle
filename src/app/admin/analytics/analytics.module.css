@@ -278,3 +278,46 @@
   margin: 10px 0 6px;
   font-size: 13px;
 }
+
+.funnel {
+  margin: 12px 0 18px;
+  font-size: 13px;
+}
+.funnel h2 { font-size: 17px; margin: 0; }
+.funnel summary { cursor: pointer; padding: 10px 0; }
+.funnel details { border-top: 1px solid rgba(var(--color-text-rgb), 0.12); }
+.funnel input { min-width: 0; width: 145px; }
+.steps, .insights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+.steps > div {
+  background: rgba(106, 170, 100, 0.09);
+  border-radius: 10px;
+  padding: 10px;
+}
+.steps strong { display: block; font-size: 22px; margin: 4px 0; }
+.steps small { opacity: 0.78; }
+.insights { grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); }
+.insights p { margin: 5px 0; opacity: 0.8; }
+.funnelScroll { overflow: auto; max-height: 300px; margin-top: 8px; }
+.funnelScroll table { min-width: 0; font-variant-numeric: tabular-nums; }
+.funnelScroll :is(th,td) { white-space: nowrap; text-align: right; }
+.funnelScroll th { background: var(--color-surface); opacity: 1; }
+.funnelScroll :is(th,td):first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: var(--color-surface);
+  max-width: min(45vw, 330px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 110px;
+}
+.funnelScroll th:first-child { z-index: 3; }
+@media (max-width: 600px) {
+  .steps { grid-template-columns: repeat(2, 1fr); }
+  .funnel input { width: 125px; }
+}

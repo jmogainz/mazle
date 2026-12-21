@@ -37,7 +37,8 @@ function readCookie(name: string) {
 }
 
 function getGdprFromCookie(): boolean | null {
-  const country = readCookie('geo_country').toUpperCase();
+  let country;
+  try { country = readCookie('geo_country').toUpperCase(); } catch { return null; }
   if (!country) return null;
   return GDPR_COUNTRIES.has(country);
 }
@@ -123,5 +124,53 @@ export function useAdConsent() {
     gdprApplies: state.gdprApplies,
     cmpEnabled: CMP_ENABLED,
     consentSource: state.source,
+  };
+}
+
+// Ad-slot readiness includes a completed rejection and, in dev, a timeout.
+// Neither is permission to measure with Meta.
+type TcfData = {
+  listenerId?: number;
+  gdprApplies?: boolean;
+  eventStatus?: string;
+  purpose?: { consents?: Record<number, boolean> };
+  vendor?: { consents?: Record<string, boolean> };
+};
+
+export function metaPermission(data: TcfData, vendor = process.env.NEXT_PUBLIC_META_TCF_VENDOR_ID) {
+  if (data.gdprApplies === false) return true;
+  return !!vendor && data.vendor?.consents?.[vendor] === true &&
+    data.purpose?.consents?.[1] === true && data.purpose?.consents?.[7] === true;
+}
+
+export function observeMetaConsent(update: (allowed: boolean | null) => void) {
+  if (!CMP_ENABLED || getGdprFromCookie() === false) {
+    update(true);
+    return;
+  }
+  update(null);
+  let active = true;
+  let id: number | undefined;
+  const poll = window.setInterval(attach, 500);
+  function attach() {
+    const tcf = (window as any).__tcfapi;
+    if (typeof tcf !== 'function') return;
+    window.clearInterval(poll);
+    const receive = (data: TcfData, success: boolean) => {
+      if (!active || !success || !data) return;
+      id = data.listenerId;
+      if (data.gdprApplies === false || data.eventStatus === 'tcloaded' || data.eventStatus === 'useractioncomplete') {
+        update(metaPermission(data));
+      }
+    };
+    try { tcf('addEventListener', 2, receive); } catch { update(false); }
+  }
+  attach();
+  return () => {
+    active = false;
+    window.clearInterval(poll);
+    try {
+      if (id != null) (window as any).__tcfapi?.('removeEventListener', 2, () => {}, id);
+    } catch { /* a removed CMP cannot receive cleanup */ }
   };
 }

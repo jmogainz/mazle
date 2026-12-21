@@ -1,3 +1,4 @@
+import { getFunnel } from '@/lib/server/funnel';
 import { NextResponse } from 'next/server';
 import { ensureDbSchema, getDbPool } from '@/lib/server/db';
 import { jsonError } from '@/lib/server/responses';
@@ -8,8 +9,8 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 function isValidDateString(value: string | null): value is string {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  return new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 }
 
 function dateDiffDaysInclusive(start: string, end: string): number {
@@ -22,6 +23,11 @@ function dateDiffDaysInclusive(start: string, end: string): number {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const todayNy = getNewYorkDateString();
+
+  const puzzle = url.searchParams.get('puzzle');
+  if (puzzle && (!isValidDateString(puzzle) || !Number.isFinite(Date.parse(puzzle)) || new Date(puzzle).toISOString().slice(0, 10) !== puzzle)) {
+    return jsonError(400, 'INVALID_PUZZLE', 'Invalid puzzle date.');
+  }
 
   const startParam = url.searchParams.get('start');
   const endParam = url.searchParams.get('end');
@@ -247,7 +253,9 @@ export async function GET(request: Request) {
       },
     };
 
-    return NextResponse.json({ ok: true, daily, totals }, { headers: { 'Cache-Control': 'no-store' } });
+    // Legacy summaries stay available during migration rollout.
+    const funnel = await getFunnel(pool, startDate, endDate, todayNy, url.searchParams).catch(() => null);
+    return NextResponse.json({ ok: true, daily, totals, funnel }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to load analytics';
     return jsonError(500, 'ANALYTICS_FAILED', message);

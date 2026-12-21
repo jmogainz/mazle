@@ -3,6 +3,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import HelpMaze, { place } from './HelpMaze';
 import { TILE_FACE_LIFT } from '@/game/rendering/shallowBoard';
+import { useLessonMeasurement } from '@/lib/measurement/useLessonMeasurement'; // measurement-only
 import { GameMode, HINTS_ENABLED } from '@/game/types';
 import { arrow, Direction, goal, start, steps } from './helpContent';
 import styles from './HelpModal.module.css';
@@ -28,6 +29,7 @@ interface HelpModalProps {
 }
 
 export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode = 'trail', skinId }: HelpModalProps) {
+  const lesson = useLessonMeasurement(mode); // measurement-only
   const heading = useRef<HTMLHeadingElement>(null);
   const touch = useRef<{ id: number; x: number; y: number } | null>(null);
   const blockedUntil = useRef(0);
@@ -78,6 +80,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     blockedUntil.current = slide ? performance.now() + SLIDE_MS : 0;
     touch.current = null;
     setPlayer({ position: to, slide });
+    lesson.jump(to === start); // measurement-only
     setHint(false);
     setRules(false);
     setMessage('');
@@ -92,6 +95,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     }
     // The arrow buttons unmount on exit. Keep keyboard input in the lesson.
     if (position === arrow) heading.current?.focus({ preventScroll: true });
+    lesson.move(next === goal); // measurement-only
     placePlayer(next, true);
     if (position === arrow && next === 57) setMessage('You went backwards! Slide left to get back on the arrow.');
   }
@@ -101,6 +105,7 @@ export default function HelpModal({ onClose, hintsEnabled = HINTS_ENABLED, mode 
     if (rules || action === 'reset') return placePlayer(start);
     if (action === 'return') return placePlayer(arrow);
     if (action === 'hint') {
+      lesson.hint(); // measurement-only
       setHint(true);
       setMessage('The star is above you. Swipe up, even though the arrow points left.');
       return;

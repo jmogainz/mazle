@@ -27,7 +27,7 @@ export default function Privacy() {
         <header>
           <h1 className={styles.title}>Privacy Policy</h1>
           <p className={styles.subtitle}>
-            Last updated: December 2025
+            Last updated: December 2026
           </p>
         </header>
 
@@ -53,23 +53,39 @@ export default function Privacy() {
             <li>Daily puzzle completion status</li>
           </ul>
           <p>
-            This data never leaves your device and is not transmitted to our servers.
+            This game data stays in your browser. To operate and improve the Service, Mazle also
+            records limited pseudonymous usage analytics as described below.
           </p>
 
           <h3>Analytics</h3>
           <p>
-            We use Vercel Analytics to collect anonymous usage data to improve our Service. 
-            This may include pages visited, browser type, device type, and general geographic region. 
-            This data is aggregated and cannot be used to identify individual users.
+            We use Vercel Analytics to collect anonymous usage data to improve our Service.
+            This may include pages visited, browser type, device type, and general geographic region.
+          </p>
+          <p>
+            We also use our own first-party analytics. We store a random visitor identifier and a
+            session identifier in browser storage and send page and gameplay events to our server.
+            These records include the puzzle date and mode, event type and game state, device type,
+            country, referral or campaign parameters, and, for signed-in players, an internal account
+            identifier. We do not store your name or email address in this event data. We use it to
+            measure gameplay, diagnose problems, and compare the performance of traffic sources.
           </p>
         </section>
 
         <section className={styles.section}>
           <h2>Advertising</h2>
           <p>
-            We use Google AdSense to display advertisements on our Service. Google and its partners 
-            may use cookies and similar technologies to serve ads based on your prior visits to our 
-            website or other websites. 
+            We use Google AdSense to display advertisements on our Service. Google and its partners
+            may use cookies and similar technologies to serve ads based on your prior visits to our
+            website or other websites.
+          </p>
+          <p>
+            When we run Meta advertising campaigns and you allow advertising cookies or provide
+            consent where required, we use the Meta Pixel and the Meta Conversions API to measure
+            ad performance and show relevant ads. These tools may receive event data such as page
+            views, puzzle starts and completions, a hashed visitor identifier, IP address, user
+            agent, and browser cookie identifiers. Meta processes that data under its own privacy
+            policy.
           </p>
           <p>
             Google&apos;s use of advertising cookies enables it and its partners to serve ads based on 
@@ -113,8 +129,11 @@ export default function Privacy() {
         <section className={styles.section}>
           <h2>Data Retention</h2>
           <p>
-            Game data stored in your browser remains until you clear your browser&apos;s localStorage 
-            or uninstall the application. We do not store personal data on our servers.
+            Game data stored in your browser remains until you clear your browser&apos;s localStorage
+            or uninstall the application. Server-side analytics events are retained only as long as
+            needed for the purposes described in this policy. Clearing your browser storage does not
+            remove server-side event records; you can contact us at{' '}
+            <a href="mailto:jmaullc@gmail.com">jmaullc@gmail.com</a> to request deletion.
           </p>
         </section>
 
@@ -142,8 +161,10 @@ export default function Privacy() {
             <li>The right to object to processing</li>
           </ul>
           <p>
-            Since we primarily store data locally on your device, you can exercise these rights 
-            by clearing your browser data at any time.
+            To exercise these rights, contact us at{' '}
+            <a href="mailto:jmaullc@gmail.com">jmaullc@gmail.com</a>. Clearing browser storage
+            removes local data but does not remove pseudonymous analytics events already stored on
+            our servers; we will delete those records when you request it and can identify them.
           </p>
         </section>
 

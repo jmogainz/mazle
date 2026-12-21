@@ -6,8 +6,6 @@ import type { NextRequest } from 'next/server';
  * Required for WASM modules compiled with shared memory features.
  */
 export function middleware(request: NextRequest) {
-  // Log to verify middleware is running (check terminal, not browser)
-  console.log('[Middleware] Processing:', request.nextUrl.pathname);
 
   // Password gate for internal admin pages and APIs (HTTP Basic Auth).
   // Configure via Vercel env var: ADMIN_SECRET.

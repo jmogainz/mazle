@@ -42,7 +42,6 @@ COPY package*.json ./
 COPY next.config.mjs ./
 COPY tsconfig.json ./
 COPY next-env.d.ts ./
-COPY middleware.ts ./
 COPY vercel.json ./
 COPY public ./public
 COPY src ./src

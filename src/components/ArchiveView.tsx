@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
+import { track } from '@/lib/measurement/client';
 import { api } from '@/lib/api';
 import type { ArchiveDaysResponse, ArchiveViewMode } from '@/lib/api/types';
 import {
@@ -738,8 +739,19 @@ function ArchiveView({
     [isArchiveRoute]
   );
 
+  const measured = useRef(false);
+  useEffect(() => {
+    if (open === false) {
+      measured.current = false;
+      return;
+    }
+    if (!measured.current) track('archive_open', { mode: effectiveMode, date: todayNy, scope: 'archive' });
+    measured.current = true;
+  }, [open, todayNy, effectiveMode]);
+
   const onDayClick = useCallback(
     (date: string) => {
+      track('archive_select', { date, mode: effectiveMode, scope: 'archive' });
       setSelectedDate(date);
       if (date !== todayNy && archiveLocked(date, todayNy, entitled)) {
         openPaywallForDate(date);
@@ -766,7 +778,7 @@ function ArchiveView({
       onClose?.();
       router.push(href);
     },
-    [entitled, onClose, onSelectDate, openPaywallForDate, pathname, router, todayNy]
+    [entitled, effectiveMode, onClose, onSelectDate, openPaywallForDate, pathname, router, todayNy]
   );
 
   const setViewModeAndPersist = useCallback(

@@ -103,6 +103,9 @@ import {
   hasGenuineArchiveScore,
   saveArchiveBestResult,
 } from '@/utils/storage';
+import { useGameMeasurement, useOpenMeasurement } from '@/lib/measurement/useGameMeasurement';
+import type { Context } from '@/lib/measurement/events';
+import { track } from '@/lib/measurement/client';
 import { useAdConsent } from '@/utils/consent';
 import { buildMazeMaskDataUrl } from '@/utils/mazeMask';
 import type { PlayerStats, DailyStats, GameState, Direction, Position, HintMode, GameMode, TrailResult } from '@/game/types';
@@ -546,6 +549,16 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
     (): GameMode => (puzzleModeRef.current === 'archive' ? 'classic' : playModeRef.current),
     []
   );
+
+  const measurementScope = isScoredDaily ? 'daily' : puzzleMode === 'archive' ? 'archive' : 'practice';
+  const measurement = useMemo<Context>(() => ({
+    date: archiveDate && measurementScope === 'archive' ? archiveDate : todayNy,
+    mode: effectivePlayMode,
+    scope: measurementScope,
+  }), [measurementScope, effectivePlayMode, archiveDate, todayNy]);
+  useGameMeasurement(measurement, !!puzzle && isGameReady, showHelp, false, isIdentityChecked);
+  useOpenMeasurement('stats_open', showStats, measurement);
+  useOpenMeasurement('leaderboard_open', showLeaderboard, measurement);
 
   const solutionRevealKey = useMemo(() => {
     if (effectivePlayMode !== 'classic') return '';
@@ -3156,12 +3169,13 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
   }, [isGameReady, isIdentityChecked]);
 
   const handleViewResult = useCallback(() => {
+    track('result_open', measurement);
     setShowInlineResult(true);
     setIsPlaying(false);
     setShowShareCard(false);
     deadFiguresShownRef.current = false;
     showDefaultResultView();
-  }, [showDefaultResultView]);
+  }, [showDefaultResultView, measurement]);
 
   const handleShowShareCard = useCallback(() => {
     setIsPlaying(false);
@@ -3819,6 +3833,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
             puzzleLabel={puzzleLabel ?? undefined}
             shareUrl={isArchiveMode && archiveDate ? buildArchiveShareUrl(archiveDate) : buildShareUrl(activeSeed)}
             analyticsDate={isUnscoredMode ? undefined : todayNy}
+            measurement={measurement}
             mode="trail"
             trailResult={activeTrailResult}
             timeMs={activeTrailResult.activeTimeMs}
@@ -3845,6 +3860,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
             puzzleLabel={puzzleLabel ?? undefined}
             shareUrl={isArchiveMode && archiveDate ? buildArchiveShareUrl(archiveDate) : buildShareUrl(activeSeed)}
             analyticsDate={isUnscoredMode ? undefined : todayNy}
+            measurement={measurement}
             mode="classic"
             timeMs={gameResult.timeMs}
             optimalMoves={puzzle.optimalMoves}

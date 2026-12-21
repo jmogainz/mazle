@@ -56,6 +56,8 @@ declare global {
   // eslint-disable-next-line no-var
   var __mazleDevTrailSeeding: Promise<boolean> | undefined;
   // eslint-disable-next-line no-var
+  var __mazleDevTrailSeedFailed: boolean | undefined;
+  // eslint-disable-next-line no-var
   var __mazleDevArchivePuzzleSeedStarted: boolean | undefined;
 }
 
@@ -432,7 +434,10 @@ async function seedTrailDatabase(today: string, yesterday: string, trailUsers: n
 
   // Ensure FK rows exist even if classic seeding was skipped.
   const usersById = new Map(users.map((u) => [u.id, u]));
-  const referencedIds = new Set<string>([...todayEntries.map((e) => e.userId), ...yesterdayEntries.slice(0, 3).map((e) => e.userId)]);
+  const referencedIds = new Set<string>([
+    ...todayEntries.map((e) => e.userId),
+    ...yesterdayEntries.map((e) => e.userId),
+  ]);
   const referenced = Array.from(referencedIds)
     .map((id) => usersById.get(id))
     .filter((u): u is SeedUser => !!u);
@@ -563,6 +568,7 @@ function isDevSeedEnv(): boolean {
 export async function ensureDevTrailSeeded(): Promise<boolean> {
   if (!isDevSeedEnv()) return false;
   if (global.__mazleDevTrailSeeded) return true;
+  if (global.__mazleDevTrailSeedFailed) return false;
   if (global.__mazleDevTrailSeeding) return global.__mazleDevTrailSeeding;
 
   const run = (async () => {
@@ -576,6 +582,7 @@ export async function ensureDevTrailSeeded(): Promise<boolean> {
       global.__mazleDevTrailSeeded = true;
       return true;
     } catch (err) {
+      global.__mazleDevTrailSeedFailed = true;
       console.warn('[DevSeed] Failed to seed trail dev data', err);
       return false;
     }

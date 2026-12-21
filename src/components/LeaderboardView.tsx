@@ -12,6 +12,7 @@ import type {
 import { cachedApi, invalidateMeCache, readCachedMe } from '@/lib/api/cached';
 import { getNewYorkDateString, getPuzzleNumberFromNyDateString } from '@/game/puzzleGenerator';
 import { formatTimeMs, getTodaysResultForMode, recordLeaderboardRank, recordTrailLeaderboardRanks } from '@/utils/storage';
+import { getLeaderboardFooterKind, getLeaderboardPromptHint } from '@/lib/leaderboardFooter';
 import { emitGameEvent, onGameEvent } from '@/game/events';
 import { DEFAULT_LIVES } from '@/constants/game';
 import type { GameMode } from '@/game/types';
@@ -905,14 +906,22 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
     );
   };
 
+  const footerKind = getLeaderboardFooterKind(todayResult, todayDate, surface, board);
+  const reserveFooter = footerKind !== 'none';
+  const promptHintText = getLeaderboardPromptHint(todayResult, todayDate);
+
   // Render submit prompt (only shown when not submitted)
   const renderSubmitPrompt = () => {
     if (!todayResult || todayResult.date !== todayDate) {
-      return <div className={styles.hintText} style={{ textAlign: 'center', padding: '0.5rem' }}>Play today&apos;s puzzle to join the leaderboard.</div>;
+      return <div className={styles.hintText} style={{ textAlign: 'center', padding: '0.5rem' }}>{promptHintText}</div>;
     }
     
     if (todayResult.failed) {
-      return <div className={styles.hintText} style={{ textAlign: 'center', padding: '0.5rem' }}>Only successful solves can be submitted.</div>;
+      return <div className={styles.hintText} style={{ textAlign: 'center', padding: '0.5rem' }}>{promptHintText}</div>;
+    }
+
+    if (footerKind === 'none') {
+      return null; // Locally recorded as submitted
     }
     
     if (meState.status === 'loaded' && meState.data) {
@@ -953,6 +962,9 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
   // Compute user's rank position for inline rendering
   const myRank = myEntryData?.rank;
   const showPostLoadUi = topState.status === 'loaded' && meState.status === 'loaded';
+  const showUserPlaceholder = !!(myRank && myRank > 3 && !restEntries.some((e) => e.isMe) && myEntryData);
+  const filledListSlots = restEntries.length + (showUserPlaceholder ? 1 : 0);
+  const sparsePadCount = restEntries.length > 0 ? Math.max(0, 5 - filledListSlots) : 0;
 
   return (
     <div className={styles.grid}>
@@ -1034,21 +1046,21 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
             <div className={styles.podiumAvatar}>
               <div className={styles.skeletonAvatar} style={{ width: 40, height: 40 }} />
             </div>
-            <div className={`${styles.skeletonText}`} style={{ width: '70%', marginBottom: 4 }} />
+            <div className={styles.podiumNameSkeleton} />
             <div className={`${styles.skeletonBar}`} style={{ width: '100%', height: 45 }} />
           </div>
           <div className={styles.podiumColumn}>
             <div className={styles.podiumAvatar}>
               <div className={styles.skeletonAvatar} style={{ width: 48, height: 48 }} />
             </div>
-            <div className={`${styles.skeletonText}`} style={{ width: '70%', marginBottom: 4 }} />
+            <div className={styles.podiumNameSkeleton} />
             <div className={`${styles.skeletonBar}`} style={{ width: '100%', height: 60 }} />
           </div>
           <div className={styles.podiumColumn}>
             <div className={styles.podiumAvatar}>
               <div className={styles.skeletonAvatar} style={{ width: 40, height: 40 }} />
             </div>
-            <div className={`${styles.skeletonText}`} style={{ width: '70%', marginBottom: 4 }} />
+            <div className={styles.podiumNameSkeleton} />
             <div className={`${styles.skeletonBar}`} style={{ width: '100%', height: 35 }} />
           </div>
         </div>
@@ -1061,7 +1073,7 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
         {showPostLoadUi && myEntryData && renderStickyRow('top')}
         
         {topState.status === 'loaded' && (
-          <div className={`${styles.list} ${myEntryData ? styles.listWithStickyRow : ''}`.trim()} ref={listRef}>
+          <div className={`${styles.list} ${styles.listWithStickyRow}`.trim()} ref={listRef}>
             {restEntries.length > 0 ? (
               <>
                 {restEntries.map((e) => {
@@ -1092,7 +1104,16 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
                 })}
 
                 {/* If user has submitted but their rank is beyond loaded entries, show placeholder at end */}
-                {myRank && myRank > 3 && !restEntries.some(e => e.isMe) && myEntryData && (
+                {sparsePadCount > 0 && Array.from({ length: sparsePadCount }).map((_, i) => (
+                  <div key={`pad-${i}`} className={`${styles.row} ${styles.rowPlaceholder}`.trim()}>
+                    <div className={styles.rowRank}>#{restEntries.length + i + 4}</div>
+                    <div className={styles.rowName}>—</div>
+                    <div className={styles.rowTime}>—</div>
+                    <div className={styles.rowAttempts}>—</div>
+                  </div>
+                ))}
+
+                {showUserPlaceholder && (
                   <div 
                     ref={myRowRef}
                     className={`${styles.row} ${styles.rowMeHighlight}`.trim()}
@@ -1116,12 +1137,14 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
               </>
             ) : (
               <>
-                <div className={styles.hintText} style={{ textAlign: 'center', padding: '0.25rem 0 0.75rem' }}>
-                  {entries.length === 0 ? 'No entries yet — be the first!' : 'Only podium entries so far.'}
+                <div className={`${styles.row} ${styles.hintRow}`}>
+                  <div className={styles.hintText}>
+                    {entries.length === 0 ? 'No entries yet — be the first!' : 'Only podium entries so far.'}
+                  </div>
                 </div>
-                {Array.from({ length: 5 }).map((_, i) => (
+                {Array.from({ length: 4 }).map((_, i) => (
                   <div key={`empty-${i}`} className={`${styles.row} ${styles.rowPlaceholder}`.trim()}>
-                    <div className={styles.rowRank}>#{i + 4}</div>
+                    <div className={styles.rowRank}>#{i + 5}</div>
                     <div className={styles.rowName}>—</div>
                     <div className={styles.rowTime}>—</div>
                     <div className={styles.rowAttempts}>—</div>
@@ -1133,7 +1156,7 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
         )}
 
         {topState.status === 'loading' && (
-          <div className={styles.list} ref={listRef}>
+          <div className={`${styles.list} ${styles.listWithStickyRow}`.trim()} ref={listRef}>
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className={styles.row}>
                 <div className={styles.rowRank}>#{i + 4}</div>
@@ -1165,11 +1188,31 @@ function LeaderboardView({ initialSurface = 'trail' }: LeaderboardViewProps) {
       </PullToRefresh>
       
       {/* Submit prompt for users who haven't submitted yet */}
-      {showPostLoadUi && renderSubmitPrompt()}
-      
-      {submitState === 'failed' && (
-        <div className={styles.error} style={{ marginTop: '0.5rem' }}>
-          Couldn&apos;t submit. Try again.
+      {reserveFooter && (
+        <div className={styles.footerSlot}>
+          <div className={styles.footerSizer} aria-hidden="true">
+            {footerKind === 'hint' ? (
+              <div className={styles.hintText} style={{ textAlign: 'center', padding: '0.5rem' }}>
+                {promptHintText}
+              </div>
+            ) : (
+              <div className={styles.submitPrompt}>
+                <button type="button" className={styles.submitButtonSmall} disabled tabIndex={-1}>
+                  {surface === 'trail' ? 'Submit Run' : 'Submit Time'}
+                </button>
+              </div>
+            )}
+          </div>
+          {showPostLoadUi && (
+            <div className={styles.footerLive}>
+              {renderSubmitPrompt()}
+              {submitState === 'failed' && (
+                <div className={`${styles.error} ${styles.footerError}`} role="alert">
+                  Couldn&apos;t submit. Try again.
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

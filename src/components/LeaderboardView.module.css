@@ -11,24 +11,11 @@
 .grid {
   display: flex;
   flex-direction: column;
-  height: 75vh;
+  height: 100%;
   max-height: 75vh;
   gap: 0;
   overflow: hidden;
   position: relative;
-  animation: slideUp 0.3s ease-out;
-}
-
-@keyframes slideUp {
-  from {
-    transform: translateY(20px);
-    opacity: 0;
-  }
-
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
 }
 
 /* Horizontal carousel with scroll-snap */
@@ -559,6 +546,26 @@
   line-height: 1.35;
 }
 
+.hintRow {
+  grid-template-columns: 1fr;
+  justify-items: center;
+}
+
+.hintRow::before {
+  content: '\200B';
+  grid-area: 1 / 1;
+  visibility: hidden;
+  font-size: 1rem;
+  line-height: normal;
+  font-weight: 700;
+}
+
+.hintRow > .hintText {
+  grid-area: 1 / 1;
+  align-self: center;
+  text-align: center;
+}
+
 .error {
   background: rgba(207, 102, 121, 0.12);
   border: 1px solid rgba(207, 102, 121, 0.35);
@@ -728,6 +735,14 @@
   min-width: 40px;
 }
 
+.podiumNameSkeleton {
+  composes: skeleton;
+  height: 0.75rem;
+  width: 70%;
+  min-width: 40px;
+  margin-bottom: 0.1rem;
+}
+
 .skeletonAvatar {
   composes: skeleton;
   border-radius: 50%;
@@ -822,4 +837,37 @@
 
 :global([data-theme='dark']) .submitButtonSmall.submitting {
   background-image: linear-gradient(90deg, var(--action-green), #427957, var(--action-green));
+}
+
+.footerSlot {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.footerSlot > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.footerSizer {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.footerLive {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.footerError {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  margin-bottom: 0.35rem;
+  z-index: 30;
 }

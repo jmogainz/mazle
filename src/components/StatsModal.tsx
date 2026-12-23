@@ -140,7 +140,7 @@ function StatsModal({ stats, me: meProp, accountHistory: accountHistoryProp, mod
 
   return (
     <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.card} onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Statistics" className={styles.card} onClick={(e) => e.stopPropagation()}>
         <button className={styles.closeButton} onClick={onClose} aria-label="Close">
           <svg viewBox="0 0 24 24" className={styles.closeIcon}>
             <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>

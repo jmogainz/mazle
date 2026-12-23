@@ -3244,6 +3244,15 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
     // Otherwise, return to "View Result" overlay state
   }, [showDefaultResultView, showInlineResult, isFreshCompletion]);
 
+  const handleResultNavigation = () => {
+    if (isArchiveMode || isSeedMode) {
+      returnToDaily();
+      return;
+    }
+    handleCloseShareCard();
+    setShowArchive(true);
+  };
+
   // Calculate progress percentage (works for both loading screen and dev tools)
   const progressPercent = generationProgress
     ? Math.round((generationProgress.workersComplete / generationProgress.totalWorkers) * 100)
@@ -3859,11 +3868,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
             onClose={handleCloseShareCard}
             countdownText={isUnscoredMode ? undefined : `Next puzzle in ${formatCountdown(nextPuzzleCountdown)}`}
             secondaryActionLabel={isUnscoredMode ? 'Back to Today' : 'Archive'}
-            onSecondaryAction={
-              isUnscoredMode
-                ? () => returnToDaily()
-                : () => setShowArchive(true)
-            }
+            onSecondaryAction={handleResultNavigation}
             footerText={
               isUnscoredMode
                 ? 'Today’s puzzle is waiting.'
@@ -3888,11 +3893,7 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
             onClose={handleCloseShareCard}
             countdownText={isUnscoredMode ? undefined : `Next puzzle in ${formatCountdown(nextPuzzleCountdown)}`}
             secondaryActionLabel={isUnscoredMode ? 'Back to Today' : 'Archive'}
-            onSecondaryAction={
-              isUnscoredMode
-                ? () => returnToDaily()
-                : () => setShowArchive(true)
-            }
+            onSecondaryAction={handleResultNavigation}
             footerText={
               isUnscoredMode
                 ? 'Today’s puzzle is waiting.'

@@ -1,4 +1,4 @@
-# Contributor CI for Mazle's native iOS target.
+# Run the suites affected by the PR.
 # No repository secrets are required. The integration TestFlight workflow stays
 # manual-only and is intentionally separate from this pull-request check.
 
@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_ios: ${{ steps.filter.outputs.run_ios }}
+      run_web: ${{ steps.filter.outputs.run_web }}
     steps:
       - name: Classify changed files
         id: filter
@@ -31,22 +32,56 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Include the old path when a file is moved between targets.
           files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
-            --paginate --jq '.[].filename')"
-          printf '%s\n' "Changed files:"
-          printf '%s\n' "${files}"
+            --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          run_ios=false
+          run_web=false
+          while IFS= read -r file; do
+            case "$file" in
+              docs/*|*.md|LICENSE|.gitignore|.github/ISSUE_TEMPLATE/*|.github/CODEOWNERS|.github/dependabot.yml) ;;
+              ios/*|.github/workflows/internal-testflight-development.yml) run_ios=true ;;
+              src/adventure/content/adventure-levels-v1.json) run_ios=true; run_web=true ;;
+              *) run_web=true ;;
+            esac
+          done <<< "$files"
+          echo "run_ios=$run_ios" >> "$GITHUB_OUTPUT"
+          echo "run_web=$run_web" >> "$GITHUB_OUTPUT"
 
-          # Docs-only changes do not need the macOS/Xcode runner. Everything
-          # else, including project/config/workflow changes, runs the suite.
-          non_docs="$(printf '%s\n' "${files}" | grep -vE '^(docs/.*|.*\.md|LICENSE|\.gitignore|\.github/ISSUE_TEMPLATE/.*|\.github/CODEOWNERS|\.github/dependabot\.yml|\.github/FUNDING\.yml)$' || true)"
-          if [[ -n "${non_docs}" ]]; then
-            printf '%s\n' 'Non-docs changes detected; running native iOS CI.'
-            printf '%s\n' "${non_docs}"
-            echo 'run_ios=true' >> "$GITHUB_OUTPUT"
-          else
-            printf '%s\n' 'Docs-only change; skipping the macOS runner.'
-            echo 'run_ios=false' >> "$GITHUB_OUTPUT"
-          fi
+  web:
+    name: Web tests
+    needs: changes
+    if: needs.changes.outputs.run_web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local_test
+          POSTGRES_DB: mazle_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mazle_test"
+          --health-interval 5s --health-timeout 5s --health-retries 8
+    env:
+      ANALYTICS_TEST_DB_URL: postgresql://postgres:local_test@127.0.0.1:5432/mazle_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Prepare isolated analytics schema
+        run: |
+          # The migration runner normally creates this readiness marker.
+          psql "$ANALYTICS_TEST_DB_URL" -v ON_ERROR_STOP=1 -c 'CREATE TABLE schema_version (version integer)'
+          sed '/^---- create above \/ drop below ----$/,$d' migrations/000012_analytics_events.sql |
+            psql "$ANALYTICS_TEST_DB_URL" -v ON_ERROR_STOP=1
+      - name: Run web tests
+        run: node_modules/.bin/tsx --test src/lib/*.test.mjs tests/*.test.ts
 
   test:
     name: Build and Test
@@ -162,7 +197,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, test]
+    needs: [changes, web, test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -171,13 +206,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "changes: ${{ needs.changes.result }}"
-          echo "test: ${{ needs.test.result }}"
-          if [[ "${{ needs.changes.result }}" != 'success' ]]; then
-            echo 'Path detection failed; failing the gate.' >&2
-            exit 1
-          fi
-          case "${{ needs.test.result }}" in
-            success|skipped) echo 'Gate passed.' ;;
-            *) echo 'Native iOS CI did not pass; failing the gate.' >&2; exit 1 ;;
-          esac
+          [[ "${{ needs.changes.result }}" == success ]] || exit 1
+          check_suite() {
+            local expected=skipped
+            if [[ "$2" == true ]]; then expected=success; fi
+            echo "$1 expected $expected, got $3"
+            [[ "$3" == "$expected" ]]
+          }
+          check_suite web "${{ needs.changes.outputs.run_web }}" "${{ needs.web.result }}"
+          check_suite ios "${{ needs.changes.outputs.run_ios }}" "${{ needs.test.result }}"

@@ -1,6 +1,6 @@
 import {
   drawBoardFloor, drawShallowBoard, drawTintedCell, projectRoomVertex, roomCamera,
-  TILE_FACE_LIFT, watchBoardSurface,
+  TILE_FACE_LIFT, WALL_DEPTH, watchBoardSurface,
 } from './rendering/shallowBoard';
 import * as Phaser from 'phaser';
 import {
@@ -36,7 +36,7 @@ import {
   resolveCharacterShape,
   resolvePlayerColors,
 } from './rendering/playerVisual';
-import { createGoalVisual, startGoalIdle } from './rendering/goalVisual';
+import { createGoalVisual, playGoalFinish, startGoalIdle } from './rendering/goalVisual';
 
 const GAME_FONT = '"Mazle Daily", system-ui, sans-serif';
 const numberFont = (size: number) => `700 ${size}px ${GAME_FONT}`;
@@ -56,6 +56,8 @@ export class GameScene extends Phaser.Scene {
   private reviewTileContainers: Phaser.GameObjects.Container[] = [];
   private reviewTileTweens: Phaser.Tweens.Tween[] = [];
   private goalSprite!: Phaser.GameObjects.Container;
+  private resetGoalIdle?: () => void;
+  private cancelGoalFinish?: () => void;
   private flashOverlay!: Phaser.GameObjects.Graphics;
   private gameOverFlashTween: Phaser.Tweens.Tween | null = null;
   private isAnimating = false;
@@ -163,6 +165,7 @@ export class GameScene extends Phaser.Scene {
 
   init(data: { puzzle: PuzzleData; cosmetics?: { characterId?: string | null; skinId?: string | null }; mode?: GameMode }) {
     this.puzzle = data.puzzle;
+    this.cancelGoalFinish = undefined;
     this.gameMode = data.mode === 'trail' ? 'trail' : 'classic';
     // Open Trail v1 has no lives-based hint system.
     this.hintsEnabled = this.gameMode === 'trail' ? false : HINTS_ENABLED;
@@ -199,7 +202,7 @@ export class GameScene extends Phaser.Scene {
     this.indexSolutionPath();
   }
 
-  create() {
+  create(data?: { onReady?: () => void }) {
     void this.prepareNumberTextures();
 
     // Calculate offset to center the puzzle
@@ -243,6 +246,7 @@ export class GameScene extends Phaser.Scene {
 
     // Emit initial state
     emitGameEvent('stateUpdate', { ...this.gameState });
+    data?.onReady?.();
   }
 
   private applyCosmetics(patch: { characterId?: string; skinId?: string }) {
@@ -267,7 +271,7 @@ export class GameScene extends Phaser.Scene {
 
   private drawTiles() {
     this.tileGraphics = this.add.graphics();
-    const walls = this.add.graphics().setDepth(21);
+    const walls = this.add.graphics().setDepth(WALL_DEPTH);
     const origin = { x: this.offsetX, y: this.offsetY };
     const boardWidth = this.puzzle.width * TILE_SIZE;
     const boardHeight = this.puzzle.height * TILE_SIZE;
@@ -296,12 +300,12 @@ export class GameScene extends Phaser.Scene {
     const goal = createGoalVisual(this, px, py - FACE_LIFT);
     this.goalSprite = goal.container;
 
-    startGoalIdle(
+    this.resetGoalIdle = startGoalIdle(
       this,
       goal.face,
       goal.restScale,
       () => !!this.goalSprite && !!this.goalSprite.scene && !this.gameState.isComplete
-    );
+    ).reset;
   }
 
   private createPlayer() {
@@ -1170,28 +1174,19 @@ export class GameScene extends Phaser.Scene {
     // Hide player
     this.player.setVisible(false);
 
-    // Daily/archive keep their post-game route analysis.
-    this.drawEndGameAnalysis();
-
-    // Goal burst effect
-    const particles = this.add.particles(this.goalSprite.x, this.goalSprite.y, undefined, {
-      speed: { min: 50, max: 150 },
-      scale: { start: 0.4, end: 0 },
-      lifespan: 800,
-      quantity: 20,
-      emitting: false,
-    });
-
-    // Create particle texture
-    const particleGraphics = this.add.graphics();
-    particleGraphics.fillStyle(COLORS.GOAL_GLOW);
-    particleGraphics.fillCircle(4, 4, 4);
-    particleGraphics.generateTexture('particle', 8, 8);
-    particleGraphics.destroy();
-
     // Emit state update so UI knows game is complete
     emitGameEvent('stateUpdate', { ...this.gameState });
 
+    // Goal burst effect
+    this.resetGoalIdle?.();
+    this.cancelGoalFinish = playGoalFinish(this, this.goalSprite, () => {
+      this.cancelGoalFinish = undefined;
+      this.emitWin();
+    });
+  }
+
+  /** Keep the score tied to the landing time, independent of the finish animation. */
+  private emitWin() {
     // Emit win event
     const winElapsedMs = Math.max(
       0,
@@ -1220,6 +1215,7 @@ export class GameScene extends Phaser.Scene {
     this.drawUserAttemptPaths(onComplete);
   }
 
+  // Daily/archive keep their post-game route analysis.
   // Public method to show analysis (for revisit)
   public showAnalysis(attempts: GameState['attempts']) {
     this.gameState.attempts = attempts || [];
@@ -1338,6 +1334,8 @@ export class GameScene extends Phaser.Scene {
 
   // Public method to restart the puzzle
   public restart() {
+    this.cancelGoalFinish?.();
+    this.cancelGoalFinish = undefined;
     if (this.gameOverFlashTween) {
       this.gameOverFlashTween.stop();
       this.gameOverFlashTween = null;
@@ -1829,7 +1827,7 @@ export class GameScene extends Phaser.Scene {
     sequentialRevealIndex?: number;
   } {
     // Calculate elapsed time (frozen at current moment)
-    const frozenNow = this.gameState.isPaused && this.pauseStartedAtMs != null ? this.pauseStartedAtMs : Date.now();
+    const frozenNow = this.gameState.endTime ?? (this.gameState.isPaused && this.pauseStartedAtMs != null ? this.pauseStartedAtMs : Date.now());
     const elapsedTimeMs = this.gameState.startTime > 0 ? frozenNow - this.gameState.startTime : 0;
 
     return {

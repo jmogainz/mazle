@@ -191,6 +191,7 @@ export function drawShallowBoard(g: BoardGraphics, puzzle: PuzzleData, origin: P
   }
 }
 
+export const WALL_DEPTH = 21;
 export const TILE_FACE_LIFT = 3 * (TILE_SIZE / 32);
 
 export function watchBoardSurface(paint: (surface: number) => void): () => void {

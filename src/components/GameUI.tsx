@@ -28,6 +28,7 @@ interface GameUIProps {
   frozen?: boolean; // When true, ignore game events (for completed game display)
   maxLives?: number; // Override default lives (for dev tools)
   hintsEnabled?: boolean;
+  showPenalty?: boolean;
   onReviewAttempt?: (index: number | null) => void;
   reviewAttemptIndex?: number | null;
   loading?: boolean; // When true, show skeleton placeholders
@@ -46,6 +47,7 @@ export default function GameUI({
   frozen = false,
   maxLives: propMaxLives,
   hintsEnabled = true,
+  showPenalty = true,
   onReviewAttempt,
   reviewAttemptIndex,
   loading = false,
@@ -235,7 +237,7 @@ export default function GameUI({
     });
 
     const unsubscribeLifeLost = onGameEvent('lifeLost', (data) => {
-      if (mode === 'trail') return;
+      if (mode === 'trail' || !showPenalty) return;
       const { lives: newLives, finalPos, canvasPoint } = data as {
         lives: number;
         finalPos?: { x: number; y: number };
@@ -282,7 +284,7 @@ export default function GameUI({
       unsubscribeComplete();
       unsubscribeLifeLost();
     };
-  }, [frozen, hintsEnabled, mode]);
+  }, [frozen, hintsEnabled, mode, showPenalty]);
 
   // Handle Flying Penalty Animation (Distance-Based)
   useEffect(() => {

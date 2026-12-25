@@ -38,68 +38,59 @@
   .heading button:hover { background: var(--tile-quiet); }
 }
 .heading h2 { outline: none; margin: 0; font-size: 23px; letter-spacing: -.03em; }
-.controls { margin: 4px auto 10px; font-size: 14px; line-height: 1.45; }
-.controls strong { display: block; font-size: 16px; }
 .board {
-  width: min(100%, 36svh, 300px);
-  margin: auto;
+  width: min(100%, 50svh, 320px);
+  margin: 10px auto;
+  cursor: grab;
   position: relative;
   touch-action: none;
   user-select: none;
   overflow: hidden;
   color: #234356;
 }
+.board:not(:has(canvas)) [data-swipe], .board:active [data-swipe] { visibility: hidden; }
 .board canvas { display: block; height: auto; width: 100%; pointer-events: none; }
 /* Keep the ice underlay inside the outer wall when scaled to fractional pixels. */
 .board canvas:first-child { clip-path: inset(1px); }
 .board .walls { position: absolute; inset: 0; }
-.board .goal, .board button {
+.board .goal {
   position: absolute;
   translate: -50% -50%;
   min-height: 0;
 }
 .board .goal, .board .player { width: calc(100% / 9); }
 .board .player { position: absolute; top: 0; left: 0; transform-origin: 50% 50%; will-change: transform; }
-.board button { width: 12.5%; padding: 0; aspect-ratio: 1; display: grid; place-items: center; }
 .finish { position: absolute; pointer-events: none; }
 .finish i { position: absolute; left: -1.5px; top: -4px; width: 3px; height: 8px; border-radius: 4px; background: #e8a81d; opacity: 0; }
 .board:has(.finish) .player { opacity: 0; }
-.status { display: flex; align-items: center; gap: 5px; margin: 13px 0 4px; }
-.status strong { margin-right: auto; font-size: 17px; }
-.status i { width: 16px; height: 5px; border-radius: 3px; background: var(--result-line); }
-.status .done { background: var(--result-green); }
-.hint { min-height: 44px; margin: 0; font-size: 15px; line-height: 1.4; text-align: left; }
-.card .next {
-  background: var(--action-green);
-  color: white;
-  box-shadow: inset 0 -3px #0002;
-  min-height: 46px;
-  font-size: 16px;
-  width: 100%;
-  margin: 11px auto 4px;
-  border-radius: 14px;
-}
-.note { font-size: 13px; line-height: 1.4; margin: 8px auto 2px; padding-top: 8px; border-top: 1px solid var(--result-line); }
-.card .extra, .note { color: var(--text-quiet); }
+.status { display: grid; gap: 3px; font-size: 15px; color: var(--text-quiet); }
+.status strong { color: var(--color-text); font-size: 21px; font-weight: 800; }
+.progress { display: flex; justify-content: center; gap: 5px; margin: 14px auto 10px; }
+.progress i { width: 22px; height: 5px; border-radius: 3px; background: var(--result-line); }
+.progress .done { background: var(--result-green); }
 @media (prefers-reduced-motion: no-preference) {
   .board:not(:has(.finish)) .goal { animation: goalSpin 2.4s ease-in-out infinite; }
-  .finish i { animation: ray 420ms ease-out; }
+  .board:has(.finish) .goal {
+    z-index: 1;
+    animation: goalTurn 560ms cubic-bezier(.65,0,.35,1), goalPulse 280ms ease-in-out 2 alternate;
+  }
+  .finish i { animation: ray 460ms ease-out; }
 }
 @keyframes goalSpin {
   0%, 58.333% { rotate: 0deg; scale: 1; }
   79.167% { scale: 1.15; }
   100% { rotate: 360deg; scale: 1; }
 }
+@keyframes goalTurn { to { rotate: 360deg; } }
+@keyframes goalPulse { to { scale: 1.75; } }
 @keyframes ray {
-  from { transform: translateY(-12px); opacity: 0; }
-  35% { opacity: 1; }
-  to { transform: translateY(-35px) scale(.5); opacity: 0; }
+  from { transform: translateY(-20px); opacity: 1; }
+  to { transform: translateY(-38px) scale(1.8); opacity: 0; }
 }
 @media (max-height: 660px) {
-  .board { width: min(100%, 30svh); }
+  .board { width: min(100%, 46svh, 300px); }
   .content { padding: 5px 12px; }
-  .controls { margin: 0 0 5px; }
-  .hint { font-size: 14px; }
+  .progress { margin: 8px auto; }
 }
 
 :global([data-theme='dark']) .card {
@@ -107,13 +98,3 @@
 }
 
 :global([data-theme='dark']) .board { color: var(--color-text); }
-
-:global([data-theme='dark']) .board button svg {
-  background: rgb(21 16 33 / 82%);
-  border-radius: 50%;
-  padding: 1px;
-}
-
-:global([data-theme='dark']) .card .next {
-  box-shadow: inset 0 -3px rgb(0 0 0 / 28%);
-}

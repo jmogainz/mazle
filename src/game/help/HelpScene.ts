@@ -1,5 +1,5 @@
 import * as Phaser from 'phaser';
-import { arrow, goal, lessonPoint } from '@/components/helpContent';
+import { reboundStop, goal, lessonPoint } from '@/components/helpContent';
 import {
   RESPAWN_MS,
   type HelpSlideMotion,
@@ -16,9 +16,10 @@ import {
   drawShallowBoard,
   drawTintedCell,
   TILE_FACE_LIFT,
+  WALL_DEPTH,
   watchBoardSurface,
 } from '@/game/rendering/shallowBoard';
-import { createGoalVisual, startGoalIdle } from '@/game/rendering/goalVisual';
+import { createGoalVisual, playGoalFinish, startGoalIdle } from '@/game/rendering/goalVisual';
 import {
   DEFAULT_PLAYER_COSMETICS,
   createPlayerVisual,
@@ -48,6 +49,7 @@ export class HelpScene extends Phaser.Scene {
   private walls!: Phaser.GameObjects.Graphics;
   private disconnectWalls: (() => void) | null = null;
 
+  private cancelGoalFinish?: () => void;
   private goalContainer!: Phaser.GameObjects.Container;
   private goalFace!: Phaser.GameObjects.Image;
   private goalRestScale = 1;
@@ -151,7 +153,7 @@ export class HelpScene extends Phaser.Scene {
     this.playerVisual = visual;
     this.player = visual.container;
 
-    this.walls = this.add.graphics().setDepth(21);
+    this.walls = this.add.graphics().setDepth(WALL_DEPTH);
     this.disconnectWalls = watchBoardSurface(surface => {
       if (!this.walls) return;
       drawShallowBoard(
@@ -182,7 +184,7 @@ export class HelpScene extends Phaser.Scene {
     if (!this.hintGraphics) return;
     this.hintGraphics.clear();
     if (!this.hint) return;
-    const stop = lessonPoint(arrow);
+    const stop = lessonPoint(reboundStop);
     for (let y = stop.y; y > this.puzzle.goal.y; y--) {
       const color = y === stop.y ? COLORS.HINT_TILE_FACE : COLORS.HINT_PATH_FACE;
       drawTintedCell(
@@ -212,7 +214,7 @@ export class HelpScene extends Phaser.Scene {
       this.goalFace,
       this.goalRestScale,
       () => !this.solved && !this.reducedMotion
-    );
+    ).stop;
   }
 
   private stopGoalIdleNow() {
@@ -221,12 +223,18 @@ export class HelpScene extends Phaser.Scene {
   }
 
   private setSolvedInternal(solved: boolean) {
+    const justSolved = solved && !this.solved;
     this.solved = solved;
     if (!this.player) return;
     this.player.setVisible(!solved);
     if (solved) {
       this.stopGoalIdleNow();
+      if (justSolved && !this.reducedMotion) {
+        this.cancelGoalFinish = playGoalFinish(this, this.goalContainer);
+      }
     } else {
+      this.cancelGoalFinish?.();
+      this.cancelGoalFinish = undefined;
       this.ensureGoalIdle();
     }
   }
@@ -312,9 +320,7 @@ export class HelpScene extends Phaser.Scene {
     this.player.setPosition(point.x, point.y);
     this.player.setScale(1, 1);
     this.player.setAlpha(1);
-    this.solved = false;
-    this.player.setVisible(true);
-    this.ensureGoalIdle();
+    this.setSolvedInternal(false);
 
     if (this.reducedMotion) return;
     this.player.setScale(0.65);
@@ -356,6 +362,8 @@ export class HelpScene extends Phaser.Scene {
     this.reducedMotion = reduced;
     if (!this.player) return;
     if (reduced) {
+      this.cancelGoalFinish?.();
+      this.cancelGoalFinish = undefined;
       this.stopGoalIdleNow();
       this.cancelRespawnPop();
       const active = this.activeSlide;

@@ -1,0 +1,56 @@
+.guide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.guide [data-exit] { filter: drop-shadow(0 1px 1px #27435c44); }
+.gesture {
+  --period: 2s;
+  --glide: cubic-bezier(.37, 0, .2, 1);
+  color: #2a9566;
+}
+.trail {
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-dasharray: 1;
+  animation: trace var(--period) var(--glide) infinite;
+}
+.ripple {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  animation: touch var(--period) ease-out infinite;
+}
+.drag { animation: glide var(--period) var(--glide) infinite; }
+.hand {
+  filter: drop-shadow(0 2px 2px #152a3640);
+  animation: press var(--period) ease-in-out infinite;
+}
+@keyframes glide {
+  0%, 20% { transform: translate(0, 0); }
+  58%, 100% { transform: translate(var(--dx), var(--dy)); }
+}
+@keyframes trace {
+  0%, 20% { stroke-dashoffset: 1; opacity: 0; }
+  25% { opacity: .5; }
+  58% { stroke-dashoffset: 0; opacity: .5; }
+  72%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes touch {
+  0%, 12% { transform: scale(.45); opacity: 0; }
+  17% { opacity: .9; }
+  34%, 100% { transform: scale(1.55); opacity: 0; }
+}
+@keyframes press {
+  0% { opacity: 0; transform: translateY(5px) scale(1.1); }
+  10% { opacity: 1; transform: scale(1); }
+  18% { transform: scale(.9); }
+  58% { opacity: 1; transform: scale(.97); }
+  74%, 100% { opacity: 0; transform: translateY(-4px) scale(1.07); }
+}
+:global([data-theme='dark']) .gesture { color: #85e7b6; }
+@media (prefers-reduced-motion: reduce) {
+  .gesture { display: none; }
+  .gesture * { animation: none; }
+}

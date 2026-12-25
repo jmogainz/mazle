@@ -176,12 +176,13 @@ export default function PhaserGame({ puzzle, mode = 'classic', viewportWidth, vi
 
     // Add scene immediately after game creation, then start it
     game.scene.add('GameScene', GameScene, false);
-    game.scene.start('GameScene', { puzzle, mode });
-
-    // Notify when ready (use a small delay to ensure scene is initialized)
-    setTimeout(() => {
-      onReadyRef.current?.(getControls());
-    }, 100);
+    game.scene.start('GameScene', {
+      puzzle,
+      mode,
+      onReady: () => {
+        if (gameRef.current === game) onReadyRef.current?.(getControls());
+      },
+    });
 
     return () => {
       if (gameRef.current) {
@@ -189,7 +190,7 @@ export default function PhaserGame({ puzzle, mode = 'classic', viewportWidth, vi
         gameRef.current = null;
       }
     };
-  }, [puzzle, getControls, baseWidth, baseHeight]);
+  }, [puzzle, mode, getControls, baseWidth, baseHeight]);
 
   return (
     <div

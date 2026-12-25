@@ -3,14 +3,13 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { goal } from './helpContent';
 import {
-  place,
+  type HelpMazeLegacyProps,
   type HelpMazePhaserProps,
   type HelpMazeProps,
   type HelpMotion,
 } from './helpMazeTypes';
 import styles from './HelpMaze.module.css';
 
-export { place };
 export type { HelpMotion };
 
 const IMPORT_TIMEOUT_MS = 8000;
@@ -43,7 +42,7 @@ export default function HelpMaze({
 }: HelpMazeProps) {
   const [attempt, setAttempt] = useState(0);
   const [phaserComp, setPhaserComp] = useState<ComponentType<HelpMazePhaserProps> | null>(null);
-  const [legacyComp, setLegacyComp] = useState<ComponentType<HelpMazeProps> | null>(null);
+  const [legacyComp, setLegacyComp] = useState<ComponentType<HelpMazeLegacyProps> | null>(null);
   const [mode, setMode] = useState<RendererMode>('loading');
   const [phaserReady, setPhaserReady] = useState(false);
   const [solved, setSolved] = useState(false);
@@ -284,6 +283,7 @@ export default function HelpMaze({
         <LegacyRenderer
           position={position}
           motion={legacyMotion}
+          solved={solved}
           respawnKey={respawnKey}
           hint={hint}
           skinId={skinId}

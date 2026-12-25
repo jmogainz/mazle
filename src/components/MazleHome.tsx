@@ -408,10 +408,11 @@ type ArchiveLoadError = {
 };
 
 export interface MazleHomeProps {
+  fromChallenge?: boolean;
   initialArchiveDate?: string;
 }
 
-export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
+export default function MazleHome({ initialArchiveDate, fromChallenge = false }: MazleHomeProps = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const todayNy = useMemo(() => getNewYorkDateString(), []);
@@ -3160,24 +3161,25 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
     hasShownFirstVisitHelpRef.current = true;
 
     try {
+      let seenPreviousHelp = false;
       // Clean up old help keys
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const key = localStorage.key(i);
         if (!key) continue;
         if (key.startsWith('mazle_seen_help') && key !== HELP_SEEN_KEY) {
+          if (localStorage.getItem(key) === 'true') seenPreviousHelp = true;
           localStorage.removeItem(key);
         }
       }
+      if (localStorage.getItem(HELP_SEEN_KEY)) return;
+      localStorage.setItem(HELP_SEEN_KEY, 'true');
+      if (seenPreviousHelp) return;
     } catch {
       // Ignore storage access errors (e.g., private mode)
     }
 
-    const hasSeenHelp = localStorage.getItem(HELP_SEEN_KEY);
-    if (!hasSeenHelp) {
-      setShowHelp(true);
-      localStorage.setItem(HELP_SEEN_KEY, 'true');
-    }
-  }, [isGameReady, isIdentityChecked]);
+    if (!fromChallenge) setShowHelp(true);
+  }, [isGameReady, isIdentityChecked, fromChallenge]);
 
   const handleViewResult = useCallback(() => {
     track('result_open', measurement);
@@ -3293,6 +3295,15 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
     (hasPuzzle && !isPlaying && !showInlineResult && !hasPendingRestore);
   const showLoader = !hasPuzzle || !isGameReady || !isIdentityChecked;
   const showControlsRow = showInlineResult && !showSwipeHint && !showShareCard;
+
+  const beginFromChallenge = useRef(fromChallenge);
+  useEffect(() => {
+    if (!beginFromChallenge.current || showLoader || shouldPause) return;
+    beginFromChallenge.current = false;
+    if (isScoredDaily && !isPlaying && !activeLocked && !isPostGame && !hasPendingRestore && !showInlineResult) {
+      handleBegin();
+    }
+  }, [showLoader, shouldPause, isScoredDaily, isPlaying, activeLocked, isPostGame, hasPendingRestore, showInlineResult, handleBegin]);
 
   // Clear preload hint once puzzle loading completes (React now controls visibility)
   useEffect(() => {
@@ -3939,7 +3950,6 @@ export default function MazleHome({ initialArchiveDate }: MazleHomeProps = {}) {
         {showHelp && (
           <HelpModal
             onClose={() => setShowHelp(false)}
-            hintsEnabled={hintsEnabled}
             mode={effectivePlayMode}
             skinId={accountMe?.mode === 'user' ? accountMe.profile?.skinId : undefined}
           />

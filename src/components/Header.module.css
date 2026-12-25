@@ -265,6 +265,7 @@
 
   .rightSection button {
     width: 40px;
+    min-width: max-content;
   }
 }
 

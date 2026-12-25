@@ -3,7 +3,7 @@ import type { BumpDirection, MoveEase } from '@/game/movement/animation';
 import { lessonPoint, lessonPuzzle } from './helpContent';
 
 export const RESPAWN_MS = 160;
-export const FLOOR_ARIA_LABEL = 'Ice leads right, down to tan ground, then left to an arrow below the star.';
+export const FLOOR_ARIA_LABEL = 'Slide right, down, then left twice. Slide right until the one-way arrow stops you below the star. Slide up to finish.';
 
 export type HelpMotion =
   | { id: number; kind: 'slide'; from: number; to: number; pathLength: number; timing: { duration: number; isSliding: boolean; ease: MoveEase } }
@@ -21,6 +21,8 @@ export type HelpMazeProps = {
   skinId?: string | null;
   onMoveLand?: () => void;
 };
+
+export type HelpMazeLegacyProps = HelpMazeProps & { solved: boolean };
 
 export type HelpMazePhaserProps = {
   position: number;

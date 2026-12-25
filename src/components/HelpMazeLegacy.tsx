@@ -19,8 +19,8 @@ import {
   drawBoardFloor, drawShallowBoard, drawTintedCell, ROOM_MATERIALS, TILE_FACE_LIFT, watchBoardSurface,
 } from '@/game/rendering/shallowBoard';
 import { getSkinById, isSkinDisabled } from '@/lib/skins';
-import { arrow, goal, lessonPoint, lessonPuzzle } from './helpContent';
-import { place, RESPAWN_MS, type HelpMazeProps } from './helpMazeTypes';
+import { reboundStop, goal, lessonPoint, lessonPuzzle } from './helpContent';
+import { FLOOR_ARIA_LABEL, place, RESPAWN_MS, type HelpMazeLegacyProps } from './helpMazeTypes';
 import styles from './HelpModal.module.css';
 
 const origin = { x: 0, y: 0 };
@@ -69,7 +69,7 @@ function applyPlayer(
   canvas.style.opacity = opacity === undefined ? '' : String(opacity);
 }
 
-export default function HelpMazeLegacy({ position, motion, respawnKey, hint, skinId, onMoveLand }: HelpMazeProps) {
+export default function HelpMazeLegacy({ position, motion, respawnKey, hint, skinId, solved, onMoveLand }: HelpMazeLegacyProps) {
   const floor = useRef<HTMLCanvasElement>(null);
   const walls = useRef<HTMLCanvasElement>(null);
   const player = useRef<HTMLCanvasElement>(null);
@@ -90,15 +90,15 @@ export default function HelpMazeLegacy({ position, motion, respawnKey, hint, ski
     const ctx = floor.current?.getContext('2d');
     if (!ctx) return;
     const g = canvasGraphics(ctx);
-    const stop = lessonPoint(arrow);
-    function paintPath(arrowColor: number, iceColor: number) {
+    const stop = lessonPoint(reboundStop);
+    function paintPath(stopColor: number, iceColor: number) {
       for (let y = stop.y; y > lessonPuzzle.goal.y; y--) {
-        const color = y === stop.y ? arrowColor : iceColor;
+        const color = y === stop.y ? stopColor : iceColor;
         drawTintedCell(g, lessonPuzzle.tiles[y][stop.x], stop.x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, color, iceMovementConfig);
       }
     }
     paintPath(COLORS.HINT_TILE_FACE, COLORS.HINT_PATH_FACE);
-    return () => paintPath(ROOM_MATERIALS.ledge, ROOM_MATERIALS.ice);
+    return () => paintPath(ROOM_MATERIALS.ice, ROOM_MATERIALS.ice);
   }, [hint]);
 
   useLayoutEffect(() => {
@@ -329,12 +329,17 @@ export default function HelpMazeLegacy({ position, motion, respawnKey, hint, ski
   return (
     <>
       <canvas ref={floor} width={width} height={height} role="img"
-        aria-label="Ice leads right, down to tan ground, then left to an arrow below the star." />
+        aria-label={FLOOR_ARIA_LABEL} />
       <canvas ref={paintGoal} className={styles.goal} style={place(goal, TILE_FACE_LIFT)}
         width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />
       <canvas ref={player} className={styles.player}
         width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />
       <canvas ref={walls} className={styles.walls} width={width} height={height} aria-hidden="true" />
+      {solved && (
+        <span className={styles.finish} style={place(goal, TILE_FACE_LIFT)} aria-hidden="true">
+          {Array.from({ length: 8 }, (_, i) => <i key={i} style={{ rotate: i * 45 + 'deg' }} />)}
+        </span>
+      )}
     </>
   );
 }

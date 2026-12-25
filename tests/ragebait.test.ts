@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { arrow, arrowExits, goal, lessonMove, lessonPuzzle, reboundStop, start, steps } from '../src/components/helpContent';
 import { getAllDirections, iceMovementConfig, positionsEqual, simulateMove } from '../src/game/movement';
 import { isRagebaitVisit, movesLeft, ragebaitCheckpoint, ragebaitPuzzle } from '../src/game/ragebait';
-import { Direction, type Position, type PuzzleData } from '../src/game/types';
+import { Direction, TileType, type Position, type PuzzleData } from '../src/game/types';
 import { metaName } from '../src/lib/measurement/events';
 
 const { RIGHT, DOWN, LEFT, UP } = Direction;
@@ -67,6 +67,17 @@ test('practice events do not count as daily Meta conversions', () => {
     assert.equal(metaName(event, 'practice'), null);
   }
   assert.equal(metaName('first_move', 'daily'), 'FirstMove');
+});
+
+test('the opening slide crosses the open lane above the star and stops at the far wall', () => {
+  const first = slide(lessonPuzzle, lessonPuzzle.start, RIGHT);
+  assert.ok(first.path?.some(point => point.x === lessonPuzzle.goal.x &&
+    positionsEqual(slide(lessonPuzzle, point, DOWN).pos, lessonPuzzle.goal)));
+  assert.equal(lessonPuzzle.tiles[first.pos.y][first.pos.x + 1], TileType.WALL);
+  const second = slide(lessonPuzzle, first.pos, DOWN);
+  assert.ok(second.path?.slice(0, -1).some(point => slide(lessonPuzzle, point, LEFT).valid));
+  assert.equal(lessonPuzzle.tiles[second.pos.y][second.pos.x], TileType.GROUND);
+  assert.equal(slide(lessonPuzzle, second.pos, DOWN).valid, true);
 });
 
 test('the tutorial enters the arrow from the right and rebounds to its left', () => {

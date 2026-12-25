@@ -145,7 +145,7 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
           </div>
         </div>
       </div>
-      {help && <HelpModal mode="classic" onClose={() => toggleHelp(false)} />}
+      {(ready || help) && <HelpModal open={help} mode="classic" onClose={() => toggleHelp(false)} />}
       {result && (
         <div className={card.overlay} role="dialog" aria-modal="true" aria-labelledby="challenge-result">
           <div className={card.card}>

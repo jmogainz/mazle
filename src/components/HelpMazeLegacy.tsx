@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { COLORS, TILE_SIZE } from '@/game/types';
+import { TILE_SIZE } from '@/game/types';
 import { iceMovementConfig } from '@/game/movement';
 import {
   PLAYER_MOTION,
@@ -16,10 +16,10 @@ import {
   characterColors, createOriginalCharacterCanvas, drawPlayerShadow, originalCharacterFrame, penguinDrawSize, PENGUIN,
 } from '@/game/rendering/originalCharacter';
 import {
-  drawBoardFloor, drawShallowBoard, drawTintedCell, ROOM_MATERIALS, TILE_FACE_LIFT, watchBoardSurface,
+  drawBoardFloor, drawShallowBoard, TILE_FACE_LIFT, watchBoardSurface,
 } from '@/game/rendering/shallowBoard';
 import { getSkinById, isSkinDisabled } from '@/lib/skins';
-import { reboundStop, goal, lessonPoint, lessonPuzzle } from './helpContent';
+import { goal, lessonPoint, lessonPuzzle } from './helpContent';
 import { FLOOR_ARIA_LABEL, place, RESPAWN_MS, type HelpMazeLegacyProps } from './helpMazeTypes';
 import styles from './HelpModal.module.css';
 
@@ -69,7 +69,7 @@ function applyPlayer(
   canvas.style.opacity = opacity === undefined ? '' : String(opacity);
 }
 
-export default function HelpMazeLegacy({ position, motion, respawnKey, hint, skinId, solved, onMoveLand }: HelpMazeLegacyProps) {
+export default function HelpMazeLegacy({ position, motion, respawnKey, skinId, solved, onMoveLand }: HelpMazeLegacyProps) {
   const floor = useRef<HTMLCanvasElement>(null);
   const walls = useRef<HTMLCanvasElement>(null);
   const player = useRef<HTMLCanvasElement>(null);
@@ -84,22 +84,6 @@ export default function HelpMazeLegacy({ position, motion, respawnKey, hint, ski
     const ctx = floor.current?.getContext('2d');
     if (ctx) drawBoardFloor(canvasGraphics(ctx), lessonPuzzle, origin, TILE_SIZE, iceMovementConfig);
   }, []);
-
-  useLayoutEffect(() => {
-    if (!hint) return;
-    const ctx = floor.current?.getContext('2d');
-    if (!ctx) return;
-    const g = canvasGraphics(ctx);
-    const stop = lessonPoint(reboundStop);
-    function paintPath(stopColor: number, iceColor: number) {
-      for (let y = stop.y; y > lessonPuzzle.goal.y; y--) {
-        const color = y === stop.y ? stopColor : iceColor;
-        drawTintedCell(g, lessonPuzzle.tiles[y][stop.x], stop.x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, color, iceMovementConfig);
-      }
-    }
-    paintPath(COLORS.HINT_TILE_FACE, COLORS.HINT_PATH_FACE);
-    return () => paintPath(ROOM_MATERIALS.ice, ROOM_MATERIALS.ice);
-  }, [hint]);
 
   useLayoutEffect(() => {
     const ctx = walls.current?.getContext('2d');

@@ -3966,8 +3966,9 @@ export default function MazleHome({ initialArchiveDate, fromChallenge = false }:
           <StatsModal stats={stats} me={statsMe} accountHistory={statsAccountHistory} mode={playMode} onClose={() => setShowStats(false)} />
         )}
 
-        {showHelp && (
+        {(showHelp || (hasPuzzle && isIdentityChecked)) && (
           <HelpModal
+            open={showHelp}
             onClose={() => setShowHelp(false)}
             mode={effectivePlayMode}
             skinId={accountMe?.mode === 'user' ? accountMe.profile?.skinId : undefined}

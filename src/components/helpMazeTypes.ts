@@ -14,22 +14,21 @@ export type HelpSlideMotion = Extract<NonNullable<HelpMotion>, { kind: 'slide' }
 export type HelpBumpMotion = Extract<NonNullable<HelpMotion>, { kind: 'bump' }>;
 
 export type HelpMazeProps = {
+  open: boolean;
   position: number;
   motion: HelpMotion;
   respawnKey: number;
-  hint: boolean;
   skinId?: string | null;
   onReady?: () => void;
   onMoveLand?: () => void;
 };
 
-export type HelpMazeLegacyProps = HelpMazeProps & { solved: boolean };
+export type HelpMazeLegacyProps = Omit<HelpMazeProps, 'open'> & { solved: boolean };
 
 export type HelpMazePhaserProps = {
   position: number;
   motion: HelpMotion;
   respawnKey: number;
-  hint: boolean;
   skinId?: string | null;
   active: boolean;
   solved: boolean;

@@ -34,10 +34,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
 }
 
 export default function HelpMaze({
+  open,
   position,
   motion,
   respawnKey,
-  hint,
   skinId,
   onReady,
   onMoveLand,
@@ -119,7 +119,6 @@ export default function HelpMaze({
   const beginLegacyFallback = useCallback(() => {
     if (fallbackStartedRef.current) return;
     fallbackStartedRef.current = true;
-    reportIssue('renderer');
     setPhaserComp(null);
     setPhaserReady(false);
     setMode('loading');
@@ -168,6 +167,11 @@ export default function HelpMaze({
   useLayoutEffect(() => {
     if (phaserReady || mode === 'legacy' || mode === 'error') onReady?.();
   }, [phaserReady, mode, onReady]);
+
+  /** A failed background warmup alone does not mean the visitor encountered a renderer error. */
+  useEffect(() => {
+    if (open && (mode === 'legacy' || mode === 'error')) reportIssue('renderer');
+  }, [open, mode]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -292,7 +296,6 @@ export default function HelpMaze({
           motion={legacyMotion}
           solved={solved}
           respawnKey={respawnKey}
-          hint={hint}
           skinId={skinId}
           onMoveLand={handleLegacyMoveLand}
         />
@@ -310,9 +313,8 @@ export default function HelpMaze({
               position={position}
               motion={phaserMotion}
               respawnKey={respawnKey}
-              hint={hint}
               skinId={skinId}
-              active={phaserReady}
+              active={open && phaserReady}
               solved={solved}
               onReady={handlePhaserReady}
               onMotionStart={handleMotionStart}

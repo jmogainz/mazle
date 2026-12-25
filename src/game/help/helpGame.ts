@@ -155,7 +155,7 @@ export function createIsolatedHelpGame(config: Phaser.Types.Core.GameConfig) {
     const mutable = game as unknown as PatchableGame;
     const canvas = game.canvas;
     try {
-      if (!game.isRunning && mutable.runDestroy && mutable.scene && mutable.renderer) {
+      if ((!game.isRunning || !game.loop.running) && mutable.runDestroy && mutable.scene && mutable.renderer) {
         // destroy() normally runs on the next loop step; when the loop never
         // started (unmount before async start), run cleanup directly.
         game.destroy(true);

@@ -1,10 +1,10 @@
 import * as Phaser from 'phaser';
-import { reboundStop, goal, lessonPoint } from '@/components/helpContent';
+import { goal, lessonPoint } from '@/components/helpContent';
 import {
   RESPAWN_MS,
   type HelpSlideMotion,
 } from '@/components/helpMazeTypes';
-import { COLORS, TILE_SIZE, type PuzzleData } from '@/game/types';
+import { TILE_SIZE, type PuzzleData } from '@/game/types';
 import { iceMovementConfig } from '@/game/movement';
 import type { BumpDirection } from '@/game/movement/animation';
 import {
@@ -14,7 +14,6 @@ import {
 import {
   drawBoardFloor,
   drawShallowBoard,
-  drawTintedCell,
   TILE_FACE_LIFT,
   WALL_DEPTH,
   watchBoardSurface,
@@ -45,7 +44,6 @@ export class HelpScene extends Phaser.Scene {
   private readonly tileFaceLift = TILE_FACE_LIFT;
 
   private tileGraphics!: Phaser.GameObjects.Graphics;
-  private hintGraphics!: Phaser.GameObjects.Graphics;
   private walls!: Phaser.GameObjects.Graphics;
   private disconnectWalls: (() => void) | null = null;
 
@@ -59,7 +57,6 @@ export class HelpScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Container;
   private playerVisual!: PlayerVisual;
 
-  private hint = false;
   private solved = false;
   private reducedMotion = false;
   private cleanedUp = false;
@@ -83,7 +80,6 @@ export class HelpScene extends Phaser.Scene {
     this.offsetY = 0;
     this.disconnectWalls = null;
     this.goalStop = null;
-    this.hint = false;
     this.solved = false;
     this.cleanedUp = false;
     this.activeSlide = null;
@@ -134,9 +130,6 @@ export class HelpScene extends Phaser.Scene {
     this.tileGraphics = this.add.graphics().setDepth(0);
     drawBoardFloor(this.tileGraphics, this.puzzle, origin, TILE_SIZE, iceMovementConfig);
 
-    this.hintGraphics = this.add.graphics().setDepth(1);
-    this.drawHint();
-
     const goalPoint = this.worldPoint(lessonPoint(goal));
     const goalVisual = createGoalVisual(this, goalPoint.x, goalPoint.y);
     this.goalContainer = goalVisual.container;
@@ -178,25 +171,6 @@ export class HelpScene extends Phaser.Scene {
 
   private positionPoint(position: number) {
     return this.worldPoint(lessonPoint(position));
-  }
-
-  private drawHint() {
-    if (!this.hintGraphics) return;
-    this.hintGraphics.clear();
-    if (!this.hint) return;
-    const stop = lessonPoint(reboundStop);
-    for (let y = stop.y; y > this.puzzle.goal.y; y--) {
-      const color = y === stop.y ? COLORS.HINT_TILE_FACE : COLORS.HINT_PATH_FACE;
-      drawTintedCell(
-        this.hintGraphics,
-        this.puzzle.tiles[y][stop.x],
-        this.offsetX + stop.x * TILE_SIZE,
-        this.offsetY + y * TILE_SIZE,
-        TILE_SIZE,
-        color,
-        iceMovementConfig
-      );
-    }
   }
 
   private ensureGoalIdle() {
@@ -247,7 +221,7 @@ export class HelpScene extends Phaser.Scene {
   }
 
   /** Sync state without animating (used while activation is pending). */
-  syncInactive({ position, hint, solved }: { position: number; hint: boolean; solved: boolean }) {
+  syncInactive({ position, solved }: { position: number; solved: boolean }) {
     if (!this.player) return;
     this.cancelRespawnPop();
     this.tweens.killTweensOf(this.player);
@@ -257,8 +231,6 @@ export class HelpScene extends Phaser.Scene {
     this.player.setPosition(point.x, point.y);
     this.player.setScale(1, 1);
     this.player.setAlpha(1);
-    this.hint = hint;
-    this.drawHint();
     this.setSolvedInternal(solved);
   }
 
@@ -336,11 +308,6 @@ export class HelpScene extends Phaser.Scene {
         this.respawnTween = null;
       },
     });
-  }
-
-  setHint(hint: boolean) {
-    this.hint = hint;
-    this.drawHint();
   }
 
   setSolved(solved: boolean) {

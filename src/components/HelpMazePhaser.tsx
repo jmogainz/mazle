@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Phaser from 'phaser';
 import { lessonPuzzle } from './helpContent';
 import {
@@ -32,7 +32,6 @@ export default function HelpMazePhaser({
   position,
   motion,
   respawnKey,
-  hint,
   skinId,
   active,
   solved,
@@ -183,6 +182,17 @@ export default function HelpMazePhaser({
     return cleanup;
   }, []);
 
+  /** Keep the first rendered frame without running a second game loop behind the daily. */
+  useLayoutEffect(() => {
+    const loop = gameRef.current?.loop;
+    if (!sceneReady || !loop) return;
+    if (!active) loop.sleep();
+    else if (!loop.running) {
+      loop.resetDelta();
+      loop.wake();
+    }
+  }, [sceneReady, active]);
+
   // Sync state without animation while the renderer is not active yet.
   useEffect(() => {
     if (!sceneReady || active) return;
@@ -190,10 +200,9 @@ export default function HelpMazePhaser({
     if (!scene) return;
     scene.syncInactive({
       position: motion?.kind === 'slide' ? motion.from : position,
-      hint,
       solved,
     });
-  }, [sceneReady, active, position, hint, solved, motion, getScene]);
+  }, [sceneReady, active, position, solved, motion, getScene]);
 
   // Activation: place resting state first, then allow the motion effect below
   // to play any pending motion from its origin.
@@ -206,16 +215,10 @@ export default function HelpMazePhaser({
       processedRespawnKeyRef.current = respawnKey;
       scene.syncInactive({
         position: motion?.kind === 'slide' ? motion.from : position,
-        hint,
         solved,
       });
     }
-  }, [sceneReady, active, motion, position, hint, solved, respawnKey, getScene]);
-
-  useEffect(() => {
-    if (!sceneReady) return;
-    getScene()?.setHint(hint);
-  }, [sceneReady, hint, getScene]);
+  }, [sceneReady, active, motion, position, solved, respawnKey, getScene]);
 
   useEffect(() => {
     if (!sceneReady) return;

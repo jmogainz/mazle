@@ -8,7 +8,7 @@ import { useSurfaceMeasurement } from '@/lib/measurement/useSurfaceMeasurement';
 import { useBoardSwipe } from '@/game/useBoardSwipe';
 import { type GameMode, Direction } from '@/game/types';
 import { getMoveTiming } from '@/game/movement';
-import { goal, lessonMove, lessonPuzzle, reboundStop, start, steps } from './helpContent';
+import { goal, lessonMove, lessonPuzzle, start, steps } from './helpContent';
 import styles from './HelpModal.module.css';
 
 const arrows = { up: '↑', down: '↓', left: '←', right: '→' };
@@ -17,22 +17,43 @@ const keys: Record<string, Direction> = {
   w: Direction.UP, a: Direction.LEFT, s: Direction.DOWN, d: Direction.RIGHT,
 };
 interface HelpModalProps {
+  open: boolean;
   onClose: () => void;
   mode?: GameMode;
   skinId?: string | null;
 }
 
-export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModalProps) {
+/** Prepare one fresh lesson during idle time. Closing unmounts the played session. */
+export default function HelpModal(props: HelpModalProps) {
+  const [prepared, setPrepared] = useState(false);
+  useEffect(() => {
+    if (props.open) {
+      setPrepared(false);
+      return;
+    }
+    const prepare = () => setPrepared(true);
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prepare, { timeout: 500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(prepare, 100);
+    return () => window.clearTimeout(id);
+  }, [props.open]);
+
+  return props.open || prepared ? <Lesson {...props} /> : null;
+}
+
+/** Only an open lesson owns focus, keyboard input and exposure measurement. */
+function Lesson({ open, onClose, mode = 'trail', skinId }: HelpModalProps) {
   const lesson = useLessonMeasurement(mode); // measurement-only
   const board = useRef<HTMLDivElement>(null);
-  useSurfaceMeasurement(board, lesson.context, 'lesson', 'board');
+  useSurfaceMeasurement(board, lesson.context, 'lesson', open ? 'board' : null);
   const dialog = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const blockedUntil = useRef(0);
   const onCloseRef = useRef(onClose);
   const moveRef = useRef<(direction: Direction, input: 'key') => void>(() => {});
   const motionId = useRef(0);
-  const returnTimer = useRef<number | undefined>(undefined);
   const [position, setPosition] = useState(start);
   const [motion, setMotion] = useState<HelpMotion>(null);
   const [respawnKey, setRespawnKey] = useState(0);
@@ -52,6 +73,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
   }, [onClose]);
 
   useEffect(() => {
+    if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.current?.focus({ preventScroll: true });
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -72,25 +94,31 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      window.clearTimeout(returnTimer.current);
       if (previousFocus?.isConnected) {
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     if (ready) {
       heading.current?.focus({ preventScroll: true });
       return;
     }
     const timer = window.setTimeout(() => setSlowLoad(true), 500);
     return () => window.clearTimeout(timer);
-  }, [ready]);
+  }, [open, ready]);
+
+  /** Give the star time to finish before closing the lesson. */
+  useEffect(() => {
+    if (!open || !solved) return;
+    const timer = window.setTimeout(() => onCloseRef.current(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [open, solved]);
 
   // Only a legal move follows a corridor. Restarts and returns cancel any slide.
   function placePlayer(to: number) {
-    window.clearTimeout(returnTimer.current);
     blockedUntil.current = 0;
     motionId.current += 1;
     setPosition(to);
@@ -100,11 +128,9 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
     lesson.jump(to === start); // measurement-only
   }
 
-  /** Give the star time to finish before closing the lesson. */
   function handleMoveLand() {
     blockedUntil.current = 0;
     setLanded(true);
-    if (position === goal) returnTimer.current = window.setTimeout(() => onCloseRef.current(), 1000);
   }
 
   /** The lesson records early input while its renderer is still loading. */
@@ -141,13 +167,14 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
   return (
     <div
       ref={dialog}
+      hidden={!open}
       tabIndex={-1}
       className={`${styles.overlay} ${!ready && !slowLoad ? styles.preparing : ''}`}
       role="dialog"
       aria-modal="true"
       aria-busy={!ready}
       aria-labelledby="help-title"
-      data-testid="help-modal"
+      data-testid={open ? 'help-modal' : undefined}
       data-mode={mode}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
@@ -165,15 +192,15 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
         </div>
         <div ref={board} className={styles.board} {...swipe}>
           <HelpMaze
+            open={open}
             position={position}
             motion={motion}
             respawnKey={respawnKey}
-            hint={position === reboundStop && landed}
             skinId={skinId}
             onMoveLand={handleMoveLand}
             onReady={reveal}
           />
-          {ready && landed && step.direction && (
+          {open && ready && landed && step.direction && (
             <HelpGesture key={respawnKey} position={position} direction={step.direction} />
           )}
         </div>

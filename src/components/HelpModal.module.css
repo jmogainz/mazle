@@ -3,6 +3,7 @@
   z-index: 1300;
   outline: none;
 }
+.overlay[hidden] { display: none; }
 .overlay.preparing {
   animation: none;
   background: transparent;

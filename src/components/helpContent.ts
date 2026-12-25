@@ -27,9 +27,9 @@ export const lessonPuzzle: PuzzleData = {
   tiles: [
     [W, W, W, W, W, W, W, W, W],
     [W, S, I, I, I, I, I, I, W],
-    [W, W, W, W, W, W, W, I, W],
-    [W, W, W, W, G, W, W, I, W],
-    [W, W, W, W, I, W, W, I, W],
+    [W, W, I, I, I, I, I, I, W],
+    [W, W, I, I, G, W, I, I, W],
+    [W, W, I, I, I, W, I, I, W],
     [W, I, I, I, I, L, I, T, W],
     [W, W, W, W, I, W, W, I, W],
     [W, W, W, W, W, W, W, W, W],
@@ -37,7 +37,7 @@ export const lessonPuzzle: PuzzleData = {
 };
 
 export const steps: Record<number, Step> = {
-  [start]: { direction: Direction.RIGHT, hint: 'Ice slides to the wall.', progress: 0 },
+  [start]: { direction: Direction.RIGHT, hint: 'Ice carries you to the wall.', progress: 0 },
   17: { direction: Direction.DOWN, hint: 'Brown tiles stop you.', progress: 1 },
   57: { direction: Direction.LEFT, hint: 'Follow the arrow to enter.', progress: 2 },
   [arrow]: { direction: Direction.LEFT, hint: 'You can leave either way.', progress: 3 },

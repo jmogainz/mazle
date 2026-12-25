@@ -1,6 +1,25 @@
 .overlay {
   composes: overlay from './ResultSurface.module.css';
   z-index: 1300;
+  outline: none;
+}
+.overlay.preparing {
+  animation: none;
+  background: transparent;
+}
+.overlay[aria-busy="true"] .card {
+  visibility: hidden;
+  animation: none;
+}
+.cancel {
+  position: absolute;
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--color-background);
+  color: var(--color-text);
+  font: 700 15px var(--font-main);
+  cursor: pointer;
 }
 .card {
   width: min(calc(100vw - 28px), 390px);

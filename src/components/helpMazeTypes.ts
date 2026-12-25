@@ -19,6 +19,7 @@ export type HelpMazeProps = {
   respawnKey: number;
   hint: boolean;
   skinId?: string | null;
+  onReady?: () => void;
   onMoveLand?: () => void;
 };
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import HelpMaze, { type HelpMotion } from './HelpMaze';
 import HelpGesture from './HelpGesture';
 import { useLessonMeasurement } from '@/lib/measurement/useLessonMeasurement'; // measurement-only
@@ -26,6 +26,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
   const lesson = useLessonMeasurement(mode); // measurement-only
   const board = useRef<HTMLDivElement>(null);
   useSurfaceMeasurement(board, lesson.context, 'lesson', 'board');
+  const dialog = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const blockedUntil = useRef(0);
   const onCloseRef = useRef(onClose);
@@ -36,6 +37,9 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
   const [motion, setMotion] = useState<HelpMotion>(null);
   const [respawnKey, setRespawnKey] = useState(0);
   const [landed, setLanded] = useState(true);
+  const [ready, setReady] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false);
+  const reveal = useCallback(() => setReady(true), []);
   const solved = position === goal && landed;
   const step = steps[!landed && motion?.kind === 'slide' ? motion.from : position];
   const nextStep = Math.min(steps[position].progress + 1, lessonPuzzle.optimalMoves);
@@ -49,7 +53,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    heading.current?.focus({ preventScroll: true });
+    dialog.current?.focus({ preventScroll: true });
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -75,6 +79,15 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
     };
   }, []);
 
+  useEffect(() => {
+    if (ready) {
+      heading.current?.focus({ preventScroll: true });
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 500);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
+
   // Only a legal move follows a corridor. Restarts and returns cancel any slide.
   function placePlayer(to: number) {
     window.clearTimeout(returnTimer.current);
@@ -94,7 +107,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
     if (position === goal) returnTimer.current = window.setTimeout(() => onCloseRef.current(), 1000);
   }
 
-  /** The lesson accepts moves while its renderer is still loading. */
+  /** The lesson records early input while its renderer is still loading. */
   function measureInput(input: 'tap' | 'cancel' | 'swipe' | 'key', outcome: 'short' | 'blocked' | 'attempt' | 'wrong') {
     const rendered = board.current?.querySelector('[data-mazle-rendered="true"]');
     lesson.input(input, rendered ? outcome : 'early', nextStep);
@@ -103,7 +116,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
   /** Distinguish a blocked slide from an input that diverges from the displayed hint. */
   function move(direction: Direction, input: 'key' | 'swipe' = 'swipe') {
     if (solved) return;
-    if (performance.now() < blockedUntil.current) {
+    if (!ready || performance.now() < blockedUntil.current) {
       measureInput(input, 'blocked');
       return;
     }
@@ -127,14 +140,22 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
 
   return (
     <div
-      className={styles.overlay}
+      ref={dialog}
+      tabIndex={-1}
+      className={`${styles.overlay} ${!ready && !slowLoad ? styles.preparing : ''}`}
       role="dialog"
       aria-modal="true"
+      aria-busy={!ready}
       aria-labelledby="help-title"
       data-testid="help-modal"
       data-mode={mode}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
+      {!ready && slowLoad && (
+        <button className={styles.cancel} onClick={onClose} aria-label="Cancel loading practice">
+          Loading practice… ×
+        </button>
+      )}
       <div className={styles.card} onClick={e => e.stopPropagation()}>
       <div className={styles.content}>
         <div className={styles.heading}>
@@ -143,8 +164,16 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
           <button aria-label="Close" onClick={onClose}>×</button>
         </div>
         <div ref={board} className={styles.board} {...swipe}>
-          <HelpMaze position={position} motion={motion} respawnKey={respawnKey} hint={position === reboundStop && landed} skinId={skinId} onMoveLand={handleMoveLand} />
-          {landed && step.direction && (
+          <HelpMaze
+            position={position}
+            motion={motion}
+            respawnKey={respawnKey}
+            hint={position === reboundStop && landed}
+            skinId={skinId}
+            onMoveLand={handleMoveLand}
+            onReady={reveal}
+          />
+          {ready && landed && step.direction && (
             <HelpGesture key={respawnKey} position={position} direction={step.direction} />
           )}
         </div>

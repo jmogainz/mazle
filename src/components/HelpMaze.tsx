@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import { goal } from './helpContent';
 import { reportIssue } from '@/lib/measurement/issues';
 import {
@@ -39,6 +39,7 @@ export default function HelpMaze({
   respawnKey,
   hint,
   skinId,
+  onReady,
   onMoveLand,
 }: HelpMazeProps) {
   const [attempt, setAttempt] = useState(0);
@@ -163,6 +164,10 @@ export default function HelpMaze({
     if (!mountedRef.current) return;
     setPhaserReady(true);
   }, []);
+
+  useLayoutEffect(() => {
+    if (phaserReady || mode === 'legacy' || mode === 'error') onReady?.();
+  }, [phaserReady, mode, onReady]);
 
   useEffect(() => {
     mountedRef.current = true;

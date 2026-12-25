@@ -34,6 +34,9 @@ const HELP_MENU_HASH = hashString(helpSources.map(readFileSafe).join('\n').repla
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  outputFileTracingIncludes: {
+    '/api/cron/generate': ['./src/wasm/generator/mazle_generator_bg.wasm'],
+  },
   // Phaser requires client-side only rendering
   transpilePackages: ['phaser'],
   // Disable source maps in production for better performance

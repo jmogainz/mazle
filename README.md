@@ -75,7 +75,7 @@ mazle/
 
 ## Daily Puzzle Flow
 
-Daily puzzles are pre-generated at 11 PM ET via Vercel Cron and cached in Vercel KV for instant loading. If the cache misses, the system self-heals with on-demand generation and community backfill.
+Vercel Cron calls `/api/cron/generate` daily at 03:00 UTC (10 PM EST or 11 PM EDT). It checks today and the next two New York dates, runs the same WebAssembly generator as the browser for each missing puzzle, and writes to Vercel KV only if the key is still absent. A failed date returns HTTP 500. On a cache miss, the browser can still generate and backfill the puzzle.
 
 ```
 ┌─────────────────┐
@@ -86,9 +86,9 @@ Daily puzzles are pre-generated at 11 PM ET via Vercel Cron and cached in Vercel
 ┌─────────────────────────────────────────────┐
 │              GET /api/daily                 │
 │  KV hit? ──→ Return ✅                      │
-│  KV miss ──→ Rust gen ──→ Store ──→ Return ✅│
+│  KV miss ──→ Return 404                     │
 └─────────────────────────┬───────────────────┘
-                          │ fail (Rust down)
+                          │ cache miss
                           ▼
                ┌─────────────────┐
                │ WASM (browser)  │──→ Return ✅

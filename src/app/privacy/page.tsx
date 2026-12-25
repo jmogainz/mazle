@@ -69,6 +69,9 @@ export default function Privacy() {
             country, referral or campaign parameters, and, for signed-in players, an internal account
             identifier. We do not store your name or email address in this event data. We use it to
             measure gameplay, diagnose problems, and compare the performance of traffic sources.
+            We record loading times, when the board becomes visible, when the page is hidden or
+            restored, broad error categories, and which game steps or controls people try.
+            These diagnostics exclude exact touch locations, typed text, error messages, and screen recordings.
           </p>
         </section>
 

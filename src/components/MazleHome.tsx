@@ -103,6 +103,8 @@ import {
   hasGenuineArchiveScore,
   saveArchiveBestResult,
 } from '@/utils/storage';
+import { useBoardInput, type SceneInput } from '@/lib/measurement/useBoardInput';
+import { useSurfaceMeasurement } from '@/lib/measurement/useSurfaceMeasurement';
 import { useGameMeasurement, useOpenMeasurement } from '@/lib/measurement/useGameMeasurement';
 import type { Context } from '@/lib/measurement/events';
 import { track } from '@/lib/measurement/client';
@@ -1725,16 +1727,6 @@ export default function MazleHome({ initialArchiveDate, fromChallenge = false }:
   const canAcceptMove = useCallback(() => gameControlsRef.current?.canAcceptMoveInput?.() ?? false, []);
   const onMove = useCallback((dir: Direction) => gameControlsRef.current?.movePlayer(dir), []);
 
-  useGlobalSwipeMoves({
-    enabled: isGameReady && isPlaying,
-    blocked: shouldPause,
-    baseWidth,
-    baseHeight,
-    gameFrameRef,
-    canAcceptMove,
-    onMove,
-  });
-
   const loadDailyPuzzle = useCallback(async () => {
     const today = new Date();
     const todayNumber = getPuzzleNumber(today);
@@ -3296,6 +3288,32 @@ export default function MazleHome({ initialArchiveDate, fromChallenge = false }:
   const showLoader = !hasPuzzle || !isGameReady || !isIdentityChecked;
   const showControlsRow = showInlineResult && !showSwipeHint && !showShareCard;
 
+  const surface = isArchiveMode ? 'archive' : 'daily';
+  const observeInput = measurementScope !== 'practice' && !shouldPause && !isPostGame && !activeLocked && !showInlineResult;
+  const lockedPanel = activeLocked && !isPlaying && !showInlineResult && !showLoader && !showShareCard && !shouldPause;
+  const showPlaySurface = observeInput && !showLoader && !hasPendingRestore;
+  const display = lockedPanel ? 'locked' : showPlaySurface ? (isPlaying ? 'board' : 'start') : null;
+  useSurfaceMeasurement(gameFrameRef, measurement, surface, display);
+  const boardInput = useBoardInput(measurement, surface);
+  useEffect(() => {
+    if (!observeInput) return;
+    return onGameEvent('boardInput', data => {
+      const { input, outcome, step, attempt } = data as SceneInput;
+      boardInput(input, outcome, step, attempt);
+    });
+  }, [boardInput, observeInput]);
+
+  useGlobalSwipeMoves({
+    enabled: isGameReady && isPlaying,
+    blocked: shouldPause,
+    baseWidth,
+    baseHeight,
+    gameFrameRef,
+    canAcceptMove,
+    onMove,
+    onMiss: observeInput ? boardInput : undefined,
+  });
+
   const beginFromChallenge = useRef(fromChallenge);
   useEffect(() => {
     if (!beginFromChallenge.current || showLoader || shouldPause) return;
@@ -3513,7 +3531,7 @@ export default function MazleHome({ initialArchiveDate, fromChallenge = false }:
                         }
                       >
                         {effectivePlayMode === 'trail' && trailLocked && trailResult ? (
-                          <div className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
+                          <div data-mazle-locked="" className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
                             <p className={styles.previousResultTitle}>
                               {'You solved today’s maze'}
                             </p>
@@ -3552,7 +3570,7 @@ export default function MazleHome({ initialArchiveDate, fromChallenge = false }:
                             </p>
                           </div>
                         ) : effectivePlayMode === 'classic' && previousResult ? (
-                          <div className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
+                          <div data-mazle-locked="" className={styles.previousResult} onClick={(e) => e.stopPropagation()}>
                             <p className={styles.previousResultTitle}>
                               {previousResult.completed
                                 ? 'You solved today’s maze'
@@ -3594,6 +3612,7 @@ export default function MazleHome({ initialArchiveDate, fromChallenge = false }:
                           </div>
                         ) : (
                           <button
+                            data-mazle-start=""
                             className={`${styles.tapToPlayOverlay} ${tapToPlayHeld ? styles.tapToPlayHeld : ''}`}
                             onClick={handleBegin}
                             onPointerDown={() => {

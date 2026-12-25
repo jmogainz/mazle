@@ -391,6 +391,18 @@ export default function AdminAnalyticsPage() {
               <select name="mode" aria-label="Mode" className={styles.metricSelect}>
                 <option value="">Both modes</option><option value="classic">Classic</option><option value="trail">Trail</option>
               </select>
+              <select name="attribution" aria-label="Campaign tag" className={styles.metricSelect}>
+                <option value="">All visits</option><option value="Fresh tag">Fresh tags only</option>
+                <option value="Stored tag">Stored tags only</option><option>Untagged</option>
+              </select>
+              <select name="referrer" aria-label="Referrer" className={styles.metricSelect}>
+                <option value="">All referrers</option><option>Instagram</option><option>Facebook</option>
+                <option>No referrer</option><option>Other</option>
+              </select>
+              <select name="device" aria-label="Device" className={styles.metricSelect}>
+                <option value="">All devices</option><option value="mobile">Mobile</option>
+                <option value="tablet">Tablet</option><option value="desktop">Desktop</option>
+              </select>
               <label>Puzzle <input name="puzzle" type="date" className={styles.dateInput} /></label>
               <button type="submit" className={styles.applyButton} disabled={loading || !canApplyCustom}>Filter funnel</button>
               <button type="button" className={styles.pill} disabled={loading} onClick={() => { filters.current?.reset(); onApplyCustom(); }}>Clear</button>

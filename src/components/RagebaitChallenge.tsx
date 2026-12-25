@@ -4,11 +4,13 @@ import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { onGameEvent } from '@/game/events';
 import type { GameControls } from '@/game/PhaserGame';
-import { movesShown, ragebaitCheckpoint, ragebaitPuzzle } from '@/game/ragebait';
+import { movesLeft, movesShown, ragebaitCheckpoint, ragebaitPuzzle } from '@/game/ragebait';
 import type { GameState } from '@/game/types';
 import { useBoardSwipe } from '@/game/useBoardSwipe';
 import { getNewYorkDateString } from '@/game/puzzleGenerator';
 import { track } from '@/lib/measurement/client';
+import { useBoardInput, type SceneInput } from '@/lib/measurement/useBoardInput';
+import { useSurfaceMeasurement } from '@/lib/measurement/useSurfaceMeasurement';
 import Header from './Header';
 import GameUI from './GameUI';
 import HelpModal from './HelpModal';
@@ -32,19 +34,44 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
   const [attempt, setAttempt] = useState(1);
   const [result, setResult] = useState<'won' | 'lost' | null>(null);
   const [moved, setMoved] = useState(false);
+  const frame = useRef<HTMLDivElement>(null);
+  const furthestStep = useRef(0);
+  const nextStep = useRef(1);
+  const input = useBoardInput(context, 'challenge');
+  useSurfaceMeasurement(frame, context, 'challenge', ready && !help && !result ? 'board' : null);
   const swipe = useBoardSwipe(direction => {
-    if (ready && !help && !result) controls.current?.movePlayer(direction);
+    if (help || result) return;
+    if (!ready) input('swipe', 'early', nextStep.current, attempt);
+    else controls.current?.movePlayer(direction);
+  }, kind => {
+    if (help || result) return;
+    const outcome = !ready ? 'early' : kind === 'tap' ? 'short' : 'blocked';
+    input(kind, outcome, nextStep.current, attempt);
   });
 
   useEffect(() => {
     let started = false;
+    const offInput = onGameEvent('boardInput', data => {
+      const event = data as SceneInput;
+      if (!controls.current) return;
+      input(event.input, event.outcome, Math.min(event.step - movesShown, movesLeft), attempt);
+    });
     const offState = onGameEvent('stateUpdate', data => {
       const state = data as GameState;
-      if (!controls.current || started || state.moveCount <= movesShown) return;
-      started = true;
-      setMoved(true);
-      track('practice_start', context, { attempt });
-      track('first_move', context, { attempt, time_ms: Date.now() - state.startTime });
+      const step = state.moveCount - movesShown;
+      if (!controls.current || step < 1 || step > movesLeft) return;
+      nextStep.current = Math.min(step + 1, movesLeft);
+      const elapsed = Date.now() - state.startTime;
+      if (!started) {
+        started = true;
+        setMoved(true);
+        track('practice_start', context, { surface: 'challenge', attempt });
+        track('first_move', context, { surface: 'challenge', attempt, time_ms: elapsed });
+      }
+      if (step > furthestStep.current) {
+        furthestStep.current = step;
+        track('challenge_step', context, { surface: 'challenge', step, attempt, time_ms: elapsed });
+      }
     });
     const offComplete = onGameEvent('gameComplete', data => {
       if (!started) return;
@@ -53,11 +80,11 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
       };
       setResult(failed ? 'lost' : 'won');
       track(failed ? 'practice_failed' : 'practice_solve', context, {
-        attempt, moves: moveCount - movesShown, time_ms: activeTimeMs,
+        surface: 'challenge', attempt, moves: moveCount - movesShown, time_ms: activeTimeMs,
       });
     });
-    return () => { offState(); offComplete(); };
-  }, [context, attempt]);
+    return () => { offInput(); offState(); offComplete(); };
+  }, [context, attempt, input]);
 
   /** Restore before the first frame, without counting the ad's moves as player input. */
   function start(game: GameControls) {
@@ -66,18 +93,26 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
     game.setPaused(help);
     delete document.documentElement.dataset.puzzlePlayed;
     setReady(true);
-    if (attempt === 1) track('game_loaded', context);
+    if (attempt === 1) track('game_loaded', context, { surface: 'challenge' });
   }
 
   /** Only show help on an explicit request, with the challenge paused behind it. */
   function toggleHelp(open: boolean) {
     controls.current?.setPaused(open);
     setHelp(open);
-    track(open ? 'help_open' : 'help_dismiss', context);
+    track(open ? 'help_open' : 'help_dismiss', context, { surface: 'challenge' });
+  }
+
+  /** Distinguish the header shortcut from each result's daily handoff. */
+  function daily(action: 'daily_header' | 'daily_win' | 'daily_loss') {
+    track('challenge_action', context, { surface: 'challenge', action, attempt });
+    onDaily();
   }
 
   /** Give each retry a clean scene without replaying the first five moves. */
   function retry() {
+    if (attempt === 1) track('challenge_action', context, { surface: 'challenge', action: 'retry', attempt });
+    nextStep.current = 1;
     controls.current = null;
     setReady(false);
     setMoved(false);
@@ -91,7 +126,7 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
         puzzleInfo="Five-move challenge"
         onHelpClick={() => toggleHelp(true)}
         showThemeToggle={false}
-        rightAction={<button className={surface.secondary} onClick={onDaily}>Daily →</button>}
+        rightAction={<button className={surface.secondary} onClick={() => daily('daily_header')}>Daily →</button>}
       />
       <div className={styles.gameWrapper} {...swipe}>
         <div className={styles.gameCluster}>
@@ -100,7 +135,7 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
               initialState={checkpoint} showPenalty={false} loading={!ready} isResultModalActive={!!result} />
           </div>
           <div className={styles.gameArea}>
-            <div className={styles.gameFrame} aria-busy={!ready}>
+            <div ref={frame} className={styles.gameFrame} aria-busy={!ready}>
               <PhaserGame key={attempt} puzzle={ragebaitPuzzle} onReady={start} />
               {!ready && <div className={styles.frameLoader}><Loader /></div>}
             </div>
@@ -121,7 +156,7 @@ export default function RagebaitChallenge({ onDaily }: { onDaily: () => void }) 
             </div>
             <div className={card.shareSection}>
               <button className={surface.secondary} onClick={retry}>Try again</button>
-              <button className={surface.primary} onClick={onDaily} autoFocus>Try today’s maze</button>
+              <button className={surface.primary} onClick={() => daily(result === 'won' ? 'daily_win' : 'daily_loss')} autoFocus>Try today’s maze</button>
             </div>
           </div>
         </div>

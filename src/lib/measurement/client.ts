@@ -1,9 +1,12 @@
 import { getNewYorkDateString } from '@/game/puzzleGenerator';
+import { isRagebaitVisit } from '@/game/ragebait';
 import { readDevPlayMode } from '@/lib/playMode';
 import { capture, metaCookies, type Attribution } from './attribution';
 import { isUuid, metaName, referrerOrigin, safePath, type Context, type EventName, type Properties } from './events';
 import { dispatchPixel, pixelConsent, pixelLoadResult } from './pixel';
+import { Journey } from './journey';
 
+let journey: Journey | undefined;
 let consent: boolean | null = null;
 let visitor: string;
 let session: { id: string; at: number };
@@ -47,6 +50,10 @@ export function onConsent(value: boolean | null) {
         session = { id: uuid(), at };
       }
       landing = { id: uuid(), ctx: siteContext(), path: safePath(location.pathname), search: location.search, at, sent: false };
+      if (location.pathname === '/') {
+        const challenge = isRagebaitVisit(new URLSearchParams(landing.search));
+        journey = new Journey(challenge ? 'challenge' : 'daily', performance.now(), !!document.hidden, navigation?.responseStart);
+      }
     } else if (consent === value) return;
     consent = value;
     const allowed = value === true;
@@ -69,6 +76,11 @@ export function onConsent(value: boolean | null) {
   } catch { /* measurement is optional */ }
 }
 
+/** Subscribe only after the first landing, independently of Meta permission. */
+export function observeJourney() {
+  return journey?.observe(landing.ctx, track);
+}
+
 async function post(body: string, allowed: boolean) {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (allowed && !consent) return;
@@ -85,6 +97,11 @@ export function track(name: EventName, ctx: Context, properties: Properties = {}
   try {
     if (!landing) onConsent(null);
     if (!landing || location.pathname.startsWith('/admin')) return;
+    if (journey && location.pathname === '/') {
+      const measured = journey.measure(name, ctx, properties, performance.now());
+      if (!measured) return;
+      properties = measured;
+    }
     const now = Date.now();
     if (!isUuid(session?.id) || !(now - session.at < 1800000)) session = { id: uuid(), at: now };
     session.at = now;
@@ -98,7 +115,7 @@ export function track(name: EventName, ctx: Context, properties: Properties = {}
     if (allowed && meta) {
       try { cookies = metaCookies(document.cookie, touches.latest); } catch { /* disabled */ }
     }
-    const stored = post(JSON.stringify({
+    const body = JSON.stringify({
       ...ctx, name, eventId, visitor, session: session.id, clientMs: page ? landing.at : now,
       path: page ? landing.path : safePath(location.pathname), referrer: referrerOrigin(document.referrer),
       device: /iPad|Tablet|Android(?!.*Mobile)/i.test(navigator.userAgent) ||
@@ -106,7 +123,13 @@ export function track(name: EventName, ctx: Context, properties: Properties = {}
         ? 'tablet' : /Mobile|iPhone|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop',
       ...touches, allowed, pixel, cookies,
       properties: { ...properties, since_view_ms: page ? 0 : now - landing.at },
-    }), allowed);
+    });
+    if ((name === 'page_exit' || name === 'page_hidden') && navigator.sendBeacon) {
+      try {
+        if (navigator.sendBeacon('/api/analytics/event', new Blob([body], { type: 'application/json' }))) return;
+      } catch { /* Fall back to the same keepalive request and event ID. */ }
+    }
+    const stored = post(body, allowed);
     const loaded = pixel === 'queued' && pixelLoadResult();
     if (loaded) {
       // Wait for the insert before reporting script load failure or queue dispatch.

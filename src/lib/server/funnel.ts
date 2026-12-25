@@ -1,13 +1,19 @@
 import type { Metrics, FunnelReport } from '@/lib/measurement/report';
 import type { Pool } from 'pg';
 import { capiConfigured } from './meta';
+import { journey } from './journey';
 
 // A visit is one browser session on one NY day. Anchor attribution to the
 // landing, including a click added when the CMP resolves after hydration.
 const selected = `
 with visits as (
   select distinct on (visitor_id,session_id,visit_date)
-    visitor_id,session_id,visit_date,
+    visitor_id,session_id,visit_date,event_id landing_id,device landing_device,
+    case when referrer ~* '^https?://([a-z0-9-]+[.])*instagram[.]com(:[0-9]+)?$' then 'Instagram'
+      when referrer ~* '^https?://([a-z0-9-]+[.])*(facebook[.]com|fb[.]com)(:[0-9]+)?$' then 'Facebook'
+      when referrer is null then 'No referrer' else 'Other' end family,
+    case when event_name<>'page_view' or latest_touch - 'at' = '{}'::jsonb then 'Untagged'
+      when latest_touch->>'at'=client_ms::text then 'Fresh tag' else 'Stored tag' end attribution,
     coalesce(latest_touch->>'utm_source',case when latest_touch ? 'fbclid' then 'facebook' else 'direct' end) source,
     coalesce(latest_touch->>'utm_campaign','—') campaign,
     coalesce(latest_touch->>'utm_content','—') creative,
@@ -16,12 +22,16 @@ with visits as (
   order by visitor_id,session_id,visit_date,(event_name='page_view') desc,client_ms,received_at
 ), filtered as (
   select visitor_id,session_id,visit_date,source,campaign,creative,click,device,country,
-    event_name,mode,scope,puzzle_date,properties,client_ms,received_at,meta_allowed,pixel_status,capi_status,capi_error
+    event_name,mode,scope,puzzle_date,properties,client_ms,received_at,meta_allowed,pixel_status,capi_status,capi_error,
+    path,event_id=landing_id as first_event,family,attribution
   from analytics_events join visits using(visitor_id,session_id,visit_date)
   where visit_date between $1 and $2
     and ($3::text is null or source=$3) and ($4::text is null or campaign=$4)
     and ($5::text is null or creative=$5) and ($6::text is null or mode=$6)
     and ($7::date is null or puzzle_date=$7)
+    and ($8::text is null or attribution=$8)
+    and ($9::text is null or family=$9)
+    and ($10::text is null or landing_device=$10)
 )`;
 
 const report = selected + `,
@@ -30,7 +40,11 @@ origins as materialized (
   from (select distinct visitor_id from filtered) f
 ), cohorts as materialized (
   select *, exists(select 1 from analytics_events e where e.visitor_id=o.visitor_id and e.visit_date=first_day+1) d1,
-    exists(select 1 from analytics_events e where e.visitor_id=o.visitor_id and e.visit_date=first_day+7) d7
+    exists(select 1 from analytics_events e where e.visitor_id=o.visitor_id and e.visit_date=first_day+7) d7,
+    exists(select 1 from analytics_events e where e.visitor_id=o.visitor_id and e.visit_date=first_day+1
+      and e.puzzle_date=e.visit_date and scope='daily' and event_name='first_move') played1,
+    exists(select 1 from analytics_events e where e.visitor_id=o.visitor_id and e.visit_date=first_day+7
+      and e.puzzle_date=e.visit_date and scope='daily' and event_name='first_move') played7
   from origins o
 ), daily as (
   select visitor_id,session_id,visit_date,source,campaign,creative,click,
@@ -39,10 +53,11 @@ origins as materialized (
     bool_or(event_name='page_view' and meta_allowed) consented,
     bool_or(event_name='game_loaded' and scope='daily') loaded,
     bool_or(event_name='daily_view') viewed,
-    bool_or(event_name='help_open') helped,
-    bool_or(event_name='help_dismiss') dismissed,
+    bool_or(event_name='help_open' and scope='daily') helped,
+    bool_or(event_name='help_dismiss' and scope='daily') dismissed,
     bool_or(event_name='start_puzzle') started,
     bool_or(event_name='first_move' and scope='daily') moved,
+    bool_or(event_name='first_move' and scope='daily' and puzzle_date=visit_date) played_today,
     bool_or(event_name='solve') solved,
     bool_or(event_name='puzzle_failed') exhausted,
     bool_or(event_name='share' and scope='daily') shared,
@@ -77,10 +92,14 @@ origins as materialized (
     count(distinct visitor_id) filter(where started)::int players,
     count(distinct visitor_id) filter(where visit_date=first_day)::int new_visitors,
     count(distinct visitor_id) filter(where visit_date>first_day)::int as returning_visitors,
-    count(distinct visitor_id) filter(where visit_date=first_day and first_day+1 < $8::date)::int eligible1,
-    count(distinct visitor_id) filter(where visit_date=first_day and first_day+1 < $8::date and d1)::int returned1,
-    count(distinct visitor_id) filter(where visit_date=first_day and first_day+7 < $8::date)::int eligible7,
-    count(distinct visitor_id) filter(where visit_date=first_day and first_day+7 < $8::date and d7)::int returned7,
+    count(distinct visitor_id) filter(where visit_date=first_day and first_day+1 < $11::date)::int eligible1,
+    count(distinct visitor_id) filter(where visit_date=first_day and first_day+1 < $11::date and d1)::int returned1,
+    count(distinct visitor_id) filter(where visit_date=first_day and first_day+7 < $11::date)::int eligible7,
+    count(distinct visitor_id) filter(where visit_date=first_day and first_day+7 < $11::date and d7)::int returned7,
+    count(distinct visitor_id) filter(where visit_date=first_day and played_today and first_day+1 < $11::date)::int movers1,
+    count(distinct visitor_id) filter(where visit_date=first_day and played_today and first_day+1 < $11::date and played1)::int replayed1,
+    count(distinct visitor_id) filter(where visit_date=first_day and played_today and first_day+7 < $11::date)::int movers7,
+    count(distinct visitor_id) filter(where visit_date=first_day and played_today and first_day+7 < $11::date and played7)::int replayed7,
     count(*) filter(where landed)::int landers,
     count(*) filter(where consented)::int allowed,
     count(*) filter(where loaded)::int loaded,
@@ -142,6 +161,7 @@ actions as (
     'practice_start','start_puzzle','page_view','stats_open','leaderboard_open','result_open','share_requested')
 )
 select
+  (${journey}) journey,
   (select json_agg(s) from (
     select event_name, pixel_status, capi_status, capi_error, count(*)::int n
     from filtered where capi_status <> 'not_applicable'
@@ -168,9 +188,10 @@ select
 
 export async function getFunnel(db: Pool, start: string, end: string, today: string, filters: URLSearchParams): Promise<FunnelReport> {
   const param = (key: string) => filters.get(key)?.trim().slice(0, 120) || null;
-  const args = [start, end, param('source'), param('campaign'), param('utm_content'), param('mode'), param('puzzle')];
+  const args = [start, end, param('source'), param('campaign'), param('utm_content'), param('mode'), param('puzzle'),
+    param('attribution'), param('referrer'), param('device')];
   const metrics = await db.query<Metrics>(report, [...args, today]);
-  const breakdown = await db.query<Pick<FunnelReport, 'delivery' | 'modes' | 'next_actions' | 'countries'>>(details, args);
+  const breakdown = await db.query<Pick<FunnelReport, 'journey' | 'delivery' | 'modes' | 'next_actions' | 'countries'>>(details, args);
   return {
     rows: metrics.rows, ...breakdown.rows[0],
     capiConfigured: capiConfigured(),

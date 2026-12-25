@@ -1,6 +1,6 @@
 import { cleanTouch } from '@/lib/measurement/attribution';
 import {
-  cleanProperties, events, isUuid, metaName, referrerOrigin, safePath, type EventName,
+  cleanProperties, events, isUuid, metaName, referrerOrigin, safePath, validEventContext, type EventName,
 } from '@/lib/measurement/events';
 import { isAnalyticsMode } from './analytics';
 import { isTodayOrYesterdayNyDate } from './account';
@@ -16,10 +16,8 @@ export function parseEvent(body: Record<string, unknown>) {
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date ||
       (scope !== 'archive' && !isTodayOrYesterdayNyDate(date))) return null;
 
-  if ((name === 'page_view') !== (scope === 'site') ||
-      (['start_puzzle', 'daily_view', 'solve', 'puzzle_failed'].includes(name) && scope !== 'daily') ||
-      (name.startsWith('practice_') && scope !== 'archive' && scope !== 'practice') ||
-      (name.startsWith('lesson_') && scope !== 'practice')) return null;
+  const properties = cleanProperties((body.properties ?? {}) as Record<string, unknown>);
+  if (!validEventContext(name as EventName, scope, properties)) return null;
 
   const allowed = body.allowed === true;
   const conversion = metaName(name as EventName, scope);
@@ -37,7 +35,7 @@ export function parseEvent(body: Record<string, unknown>) {
     device: device === 'mobile' || device === 'tablet' || device === 'desktop' ? device : 'unknown',
     first: cleanTouch(body.first as object, allowed),
     latest: cleanTouch(body.latest as object, allowed),
-    properties: cleanProperties((body.properties ?? {}) as Record<string, unknown>),
+    properties,
   } as const;
 }
 

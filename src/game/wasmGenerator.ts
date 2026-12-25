@@ -11,6 +11,8 @@
  */
 
 import type { PuzzleData } from './types';
+import { siteContext, track } from '@/lib/measurement/client';
+import { reportIssue } from '@/lib/measurement/issues';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -792,6 +794,7 @@ export async function fetchDailyPuzzle(
     
     // Include date in query to bust CDN cache at midnight ET rollover
     const dateForCache = seed.split('-').slice(0, 3).join('-');
+    if (typeof window !== 'undefined') track('daily_fetch', siteContext(), { surface: 'daily' });
     const response = await fetch(`/api/daily?d=${dateForCache}`, {
       method: 'GET',
       headers: { 'Accept': 'application/json' },
@@ -822,10 +825,12 @@ export async function fetchDailyPuzzle(
         console.warn(`[Daily] Seed mismatch: expected ${seed}, got ${data.seed} - ignoring stale response`);
       }
     }
+    if (response.status !== 404) reportIssue('api');
     
     // 404 = cache miss, continue to client-side generation
     console.log('[Daily] Cache miss, falling back to client-side generation...');
   } catch (error) {
+    reportIssue(error instanceof SyntaxError ? 'api' : 'network');
     console.warn('[Daily] Cache check failed:', error);
     // Continue to client-side fallbacks
   }

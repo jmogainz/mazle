@@ -32,7 +32,8 @@ const comparisons = {
   }),
   Audience: (r: Metrics) => ({
     Visitors: r.visitors, Players: r.players, New: r.new_visitors, Returning: r.returning_visitors,
-    D1: retained(r.returned1, r.eligible1), D7: retained(r.returned7, r.eligible7),
+    'D1 any': retained(r.returned1, r.eligible1), 'D7 any': retained(r.returned7, r.eligible7),
+    'D1 play': retained(r.replayed1, r.movers1), 'D7 play': retained(r.replayed7, r.movers7),
     'Allowed %': rate(r.allowed, r.landers), 'Archive opens': r.archive, 'Archive runs': r.archive_runs, 'Seed runs': r.practice_runs,
   }),
 };
@@ -72,6 +73,7 @@ export default function Funnel({ data }: { data: FunnelReport }) {
     </div>
     <p className={s.subtitle}>Each count is visits reaching that stage. Rates and drops use the intersection with the previous stage.
       One visit per tab session per NY day. Resumed play and shares can skip stages.</p>
+    <HomeJourney data={data.journey} />
     <div className={s.rangeRow}>
       <strong>Compare</strong>
       <select aria-label="Group visits by" className={s.metricSelect} value={segment} onChange={e => setSegment(e.target.value)}>
@@ -89,7 +91,8 @@ export default function Funnel({ data }: { data: FunnelReport }) {
       return [title, ...Object.values(format(r))];
     })} />
     <p className={s.subtitle}>Latest tagged touch · top 100 groups by landers. Start % uses landers. Solve and share % use starts.
-      D1/D7 use new visitors with a full follow-up day. Small cohorts are directional. A dash means unavailable.</p>
+      D1/D7 use new visitors with a full follow-up day. Any counts any event. Play requires a first move on that day’s daily
+      puzzle both on day zero and the exact return day, from any source. Small cohorts are directional. A dash means unavailable.</p>
     <div className={s.insights}>
       <div><b>{t.failures} exhausted · {t.losses} lives lost · {t.hints} hints</b>
         <p>{t.attempts ?? '—'} tries/start · {t.used ?? '—'} tries/finish · {t.moves} moves in finished attempts</p>
@@ -98,7 +101,8 @@ export default function Funnel({ data }: { data: FunnelReport }) {
         <p>Means {time(t.avg_first)} / {time(t.avg_solve)} · solve p25–p90 {time(t.p25)}–{time(t.p90)}</p>
         <p>Landing to start {time(t.median_start)} median</p></div>
       <div><b>{t.players} players · {t.new_visitors} new visitors · {t.returning_visitors} returning</b>
-        <p>D1 {retained(t.returned1, t.eligible1)} · D7 {retained(t.returned7, t.eligible7)}</p>
+        <p>Any · D1 {retained(t.returned1, t.eligible1)} · D7 {retained(t.returned7, t.eligible7)}</p>
+        <p>Play · D1 {retained(t.replayed1, t.movers1)} · D7 {retained(t.replayed7, t.movers7)}</p>
         <p>{t.archive} archive opens · {t.selections} selections · {t.archive_runs + t.practice_runs} unscored runs</p></div>
     </div>
     <details><summary>Help, retries, modes and next actions</summary>
@@ -116,4 +120,65 @@ export default function Funnel({ data }: { data: FunnelReport }) {
       <Table headers={['Event', 'Pixel', 'CAPI', 'Error', 'Events']} rows={deliveries.map(r => [r.event_name, r.pixel_status, r.capi_status, r.capi_error, r.n])} />
     </details>
   </>;
+}
+
+/** Keep uninstrumented landings out of every diagnostic rate. */
+function HomeJourney({ data }: { data: FunnelReport['journey'] }) {
+  const t = data.groups[0];
+  if (!t.visits) return <p className={s.subtitle}>Homepage diagnostics unavailable · 0 of {data.home} visits covered.</p>;
+  const a = data.summary;
+  const surfaces = data.surfaces ?? [];
+  const latency = (ms: number | null) => ms != null && ms < 1000 ? Math.round(ms) + 'ms' : time(ms);
+  return <details>
+    <summary>Homepage · {t.visits}/{data.home} visits covered · {rate(t.board, t.visits)} board visible · {t.exit_no_board} pagehides without board or locked result · {a.js} visits with JS errors</summary>
+    <p className={s.subtitle}>Only visits starting on the homepage with diagnostics enabled. Each visit counts
+      once per measure, even after retries. A board can be the challenge, lesson or daily. Tap to Play is a separate prompt. Archives are excluded.</p>
+    <div className={s.insights}>
+      <div><b>{t.ready} game ready · {t.board} board visible</b>
+        <p>{a.locked} locked results · {a.ready_no_board} ready without board or locked result</p>
+        <p>{t.stalls} waited 5s in the foreground without a board or prompt</p>
+        <p>Tap to Play → daily start {retained(a.prompt_start, t.prompt)}</p></div>
+      <div><b>{t.input} tried input · {t.moved} moved</b>
+        <p>Daily starts {retained(t.starts, t.visits)} · daily moves {retained(t.daily_moves, t.visits)}</p>
+        <p>{a.background} opened in background · {a.hidden} hidden · {a.resumed} resumed</p></div>
+      <div><b>{t.errors} visits with errors · {a.js} JavaScript · {a.api} API</b>
+        <p>API errors among daily fetches {retained(a.fetch_errors, a.fetched)}</p>
+        <p>JavaScript includes script, chunk, runtime and promise errors.</p></div>
+    </div>
+    <Table headers={['Furthest observation', 'Visits', 'Pagehide', 'Hidden', 'Cached', 'Resumed', 'No signal', 'Stall', 'Error']}
+      rows={(data.stages ?? []).map(r => [r.stage, r.visits, r.exits, r.hidden, r.cached, r.resumed, r.unobserved, r.stalls, r.errors])} />
+    <p className={s.subtitle}>The last lifecycle signal separates pagehide from a temporary hide, page cache or resume.
+      No signal includes open tabs and missing events. A pagehide can include a reload. A stall means no board or prompt in 5s of foreground time.
+      This can happen on a locked daily result and does not establish a load failure.</p>
+    <details><summary>Compare entry, device, referrer and attribution</summary>
+      <Table headers={['Group', 'Visits', 'Ready', 'Prompt', 'Board', 'Board %', 'Input', 'Moved', 'Pagehide without board or locked result', 'Stall', 'Error', 'Daily starts', 'Daily moves']}
+        rows={data.groups.map(r => [r.segment + ' · ' + r.label, r.visits, r.ready, r.prompt, r.board, rate(r.board, r.visits),
+          r.input, r.moved, r.exit_no_board, r.stalls, r.errors, r.starts, r.daily_moves])} />
+      <p className={s.subtitle}>Fresh tags were captured at landing. Stored tags came from a previous visit. Neither identifies a new visitor.
+        Referrer uses the browser’s reported origin. Fresh referrer restricts that breakdown to freshly tagged visits.
+        A Meta tag alone leaves the referring platform unknown.</p>
+    </details>
+    <details><summary>Load time, first actions and error types</summary>
+      <Table headers={['Interval', 'Timed / eligible', 'p25', 'Median', 'p90']}
+        rows={(data.timings ?? []).map(r => [r.label, r.timed + '/' + r.eligible, latency(r.p25), latency(r.p50), latency(r.p90)])} />
+      <p className={s.subtitle}>Foreground time starts at the page view and excludes hidden time. Intervals without eligible visits are omitted.</p>
+      {data.issues && <Table headers={['Error type', 'Stage when reported', 'Visits']}
+        rows={data.issues.map(r => [r.issue, r.stage, r.visits])} />}
+    </details>
+    <details><summary>Board input, progress and challenge → daily · {a.handoffs} chose daily</summary>
+      <Table headers={['Board', 'Visible', 'Input', 'Visible → input', 'Moved', 'Input → move', 'Waited 5s', 'Waited & moved', 'Move median', 'Timed / moved', 'Solved', 'Failed']}
+        rows={surfaces.map(r => [r.surface, r.board, r.input, retained(r.board_input, r.board), r.moved, retained(r.input_move, r.input),
+          r.waited, r.waited_move, latency(r.exposure), r.timed + '/' + r.moved, r.solved, r.surface === 'lesson' ? null : r.failed])} />
+      <p className={s.subtitle}>Rates require both events on the same board type. Waited means five foreground seconds without moving.
+        Move median runs from board visibility to first move in foreground time. Retries can produce both a failure and a solve.</p>
+      <Table headers={['Board', 'Tap', 'Swipe', 'Key', 'Cancel', 'Early', 'Short', 'Wrong', 'Blocked', 'Attempt']}
+        rows={surfaces.map(r => [r.surface, r.tap, r.swipe, r.keypress, r.cancel, r.early, r.short, r.wrong, r.blocked, r.attempted])} />
+      {data.progress && <Table headers={['Move', 'Reached or passed', 'Stopped before', 'Wrong or blocked']}
+        rows={data.progress.map(r => [r.surface + ' · ' + r.step, r.completed, r.stopped, r.trouble])} />}
+      <p className={s.subtitle}>Progress uses the furthest completed move across retries. Stopped includes visits still in progress.
+        Input samples record the first occurrence of each input and outcome pair. An attempt may be rejected.</p>
+      <p>Challenge · {a.retries} retried · {a.header} chose daily from the header · {a.win} after winning · {a.loss} after losing</p>
+      <p>After choosing daily · viewed {retained(a.views, a.handoffs)} · started {retained(a.starts, a.handoffs)} · moved {retained(a.moves, a.handoffs)}</p>
+    </details>
+  </details>;
 }

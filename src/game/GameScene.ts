@@ -443,11 +443,22 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private handleMove(dir: Direction) {
-    if (this.gameState.isPaused) return;
-    if (this.isAnimating || this.gameState.isComplete || !this.isPlaying) return;
+  /** Report the disposition of a move without exposing a direction or board position. */
+  private handleMove(dir: Direction, input: 'key' | 'swipe' = 'key') {
+    if (!this.canAcceptMoveInput()) {
+      this.reportInput(input, this.isPlaying ? 'blocked' : 'early');
+      return;
+    }
 
-    this.handleStandardMove(dir);
+    this.handleStandardMove(dir, input);
+  }
+
+  private reportInput(input: 'key' | 'swipe', outcome: 'attempt' | 'early' | 'blocked') {
+    emitGameEvent('boardInput', {
+      input, outcome,
+      step: this.gameState.currentAttemptMoves + 1,
+      attempt: this.gameState.attempts.length + 1,
+    });
   }
 
   private getPlayerCanvasPoint(pos: Position): { x: number; y: number } {
@@ -1123,7 +1134,7 @@ export class GameScene extends Phaser.Scene {
     return this.puzzle.optimalMoves;
   }
 
-  private handleStandardMove(dir: Direction) {
+  private handleStandardMove(dir: Direction, input: 'key' | 'swipe') {
     const currentPos = { ...this.gameState.playerPos };
 
     // Use shared movement simulation
@@ -1136,6 +1147,7 @@ export class GameScene extends Phaser.Scene {
       this.movementConfig
     );
 
+    this.reportInput(input, result.valid ? 'attempt' : 'blocked');
     // If move is invalid, play bump animation
     if (!result.valid) {
       this.playBumpAnimation(dir);
@@ -1235,7 +1247,7 @@ export class GameScene extends Phaser.Scene {
 
   // Public method to trigger a move from external (React) calls
   public movePlayer(dir: Direction) {
-    this.handleMove(dir);
+    this.handleMove(dir, 'swipe');
   }
 
   public canAcceptMoveInput() {

@@ -180,6 +180,9 @@ export default function PhaserGame({ puzzle, mode = 'classic', viewportWidth, vi
       puzzle,
       mode,
       onReady: () => {
+        game.events.once(Phaser.Core.Events.POST_RENDER, () => {
+          if (gameRef.current === game) game.canvas.dataset.mazleRendered = 'true';
+        });
         if (gameRef.current === game) onReadyRef.current?.(getControls());
       },
     });

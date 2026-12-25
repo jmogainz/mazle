@@ -10,6 +10,7 @@ type UseGlobalSwipeMovesOptions = {
   gameFrameRef: React.RefObject<HTMLElement | null>;
   canAcceptMove: () => boolean;
   onMove: (dir: Direction) => void;
+  onMiss?: (input: 'swipe' | 'tap' | 'cancel', outcome: 'early' | 'short' | 'blocked') => void;
 };
 
 export function useGlobalSwipeMoves({
@@ -20,21 +21,23 @@ export function useGlobalSwipeMoves({
   gameFrameRef,
   canAcceptMove,
   onMove,
+  onMiss,
 }: UseGlobalSwipeMovesOptions) {
   useEffect(() => {
     const isTouchCapable =
       typeof window !== 'undefined' &&
       ('ontouchstart' in window || (navigator as any).maxTouchPoints > 0);
 
-    if (!isTouchCapable) return;
-    if (!enabled) return;
-    if (blocked) return;
+    const allowMoves = isTouchCapable && enabled;
+    if (blocked || (!allowMoves && !onMiss)) return;
 
     let active: { kind: 'touch' | 'pointer'; id: number } | null = null;
     let startX = 0;
     let startY = 0;
     let consumed = false;
     let lastTouchTs = 0;
+    let target: 'board' | 'start' | null = null;
+    let crossedThreshold = false;
 
     const getScale = () => {
       const rect = gameFrameRef.current?.getBoundingClientRect();
@@ -46,6 +49,28 @@ export function useGlobalSwipeMoves({
       };
     };
 
+    /** Only diagnose missed gestures originating inside the board or on its start control. */
+    function beginGesture(node: EventTarget | null) {
+      target = null;
+      crossedThreshold = false;
+      if (!onMiss || !(node instanceof Element) || !gameFrameRef.current?.contains(node)) return;
+      if (node.closest('[data-mazle-start]')) target = 'start';
+      else if (!node.closest('button')) target = 'board';
+    }
+
+    /** Wait for release so a swipe accepted later in the same gesture is never reported as missed. */
+    function finishGesture(point: Touch | PointerEvent, cancelled = false) {
+      if (onMiss && target && !consumed) {
+        const { scaleX, scaleY } = getScale();
+        const swipe = crossedThreshold || getSwipeDirection((point.clientX - startX) / scaleX, (point.clientY - startY) / scaleY);
+        if (cancelled) onMiss('cancel', enabled ? 'blocked' : 'early');
+        else if (swipe) onMiss('swipe', enabled ? 'blocked' : 'early');
+        else if (target === 'board') onMiss('tap', enabled ? 'short' : 'early');
+      }
+      active = null;
+      consumed = false;
+    }
+
     const capture = { capture: true } as const;
     const capturePassive = { capture: true, passive: true } as const;
 
@@ -55,6 +80,7 @@ export function useGlobalSwipeMoves({
       const touch = e.changedTouches[0];
       if (!touch) return;
 
+      beginGesture(e.target);
       active = { kind: 'touch', id: touch.identifier };
       startX = touch.clientX;
       startY = touch.clientY;
@@ -64,7 +90,7 @@ export function useGlobalSwipeMoves({
     const onTouchMoveCapture = (e: TouchEvent) => {
       lastTouchTs = Date.now();
       if (!active || active.kind !== 'touch') return;
-      if (consumed) return;
+      if (!allowMoves || consumed) return;
 
       const t = Array.from(e.touches).find((touch) => touch.identifier === active!.id);
       if (!t) return;
@@ -74,6 +100,7 @@ export function useGlobalSwipeMoves({
       const dy = (t.clientY - startY) / scaleY;
       const dir = getSwipeDirection(dx, dy, SWIPE_MIN_DISTANCE_PX);
       if (!dir) return;
+      crossedThreshold = true;
       if (!canAcceptMove()) return;
 
       onMove(dir);
@@ -85,8 +112,7 @@ export function useGlobalSwipeMoves({
       if (!active || active.kind !== 'touch') return;
       const t = Array.from(e.changedTouches).find((touch) => touch.identifier === active!.id);
       if (!t) return;
-      active = null;
-      consumed = false;
+      finishGesture(t);
     };
 
     const onTouchCancelCapture = (e: TouchEvent) => {
@@ -94,14 +120,14 @@ export function useGlobalSwipeMoves({
       if (!active || active.kind !== 'touch') return;
       const t = Array.from(e.changedTouches).find((touch) => touch.identifier === active!.id);
       if (!t) return;
-      active = null;
-      consumed = false;
+      finishGesture(t, true);
     };
 
     const onPointerDownCapture = (e: PointerEvent) => {
       if (Date.now() - lastTouchTs < 700) return;
       if (active) return;
 
+      beginGesture(e.button === 0 ? e.target : null);
       active = { kind: 'pointer', id: e.pointerId };
       startX = e.clientX;
       startY = e.clientY;
@@ -110,13 +136,14 @@ export function useGlobalSwipeMoves({
 
     const onPointerMoveCapture = (e: PointerEvent) => {
       if (!active || active.kind !== 'pointer' || active.id !== e.pointerId) return;
-      if (consumed) return;
+      if (!allowMoves || consumed) return;
 
       const { scaleX, scaleY } = getScale();
       const dx = (e.clientX - startX) / scaleX;
       const dy = (e.clientY - startY) / scaleY;
       const dir = getSwipeDirection(dx, dy, SWIPE_MIN_DISTANCE_PX);
       if (!dir) return;
+      crossedThreshold = true;
       if (!canAcceptMove()) return;
 
       onMove(dir);
@@ -125,14 +152,12 @@ export function useGlobalSwipeMoves({
 
     const onPointerUpCapture = (e: PointerEvent) => {
       if (!active || active.kind !== 'pointer' || active.id !== e.pointerId) return;
-      active = null;
-      consumed = false;
+      finishGesture(e);
     };
 
     const onPointerCancelCapture = (e: PointerEvent) => {
       if (!active || active.kind !== 'pointer' || active.id !== e.pointerId) return;
-      active = null;
-      consumed = false;
+      finishGesture(e, true);
     };
 
     document.addEventListener('touchstart', onTouchStartCapture, capturePassive);
@@ -154,6 +179,6 @@ export function useGlobalSwipeMoves({
       document.removeEventListener('pointerup', onPointerUpCapture, capture as any);
       document.removeEventListener('pointercancel', onPointerCancelCapture, capture as any);
     };
-  }, [baseHeight, baseWidth, blocked, canAcceptMove, enabled, gameFrameRef, onMove]);
+  }, [baseHeight, baseWidth, blocked, canAcceptMove, enabled, gameFrameRef, onMove, onMiss]);
 }
 

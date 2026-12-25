@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { goal } from './helpContent';
+import { reportIssue } from '@/lib/measurement/issues';
 import {
   type HelpMazeLegacyProps,
   type HelpMazePhaserProps,
@@ -117,6 +118,7 @@ export default function HelpMaze({
   const beginLegacyFallback = useCallback(() => {
     if (fallbackStartedRef.current) return;
     fallbackStartedRef.current = true;
+    reportIssue('renderer');
     setPhaserComp(null);
     setPhaserReady(false);
     setMode('loading');
@@ -278,7 +280,7 @@ export default function HelpMaze({
   const PhaserRenderer = phaserComp;
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} data-mazle-rendered={phaserReady || mode === 'legacy' || undefined}>
       {mode === 'legacy' && LegacyRenderer ? (
         <LegacyRenderer
           position={position}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import HelpMaze, { type HelpMotion } from './HelpMaze';
 import HelpGesture from './HelpGesture';
 import { useLessonMeasurement } from '@/lib/measurement/useLessonMeasurement'; // measurement-only
+import { useSurfaceMeasurement } from '@/lib/measurement/useSurfaceMeasurement';
 import { useBoardSwipe } from '@/game/useBoardSwipe';
 import { type GameMode, Direction } from '@/game/types';
 import { getMoveTiming } from '@/game/movement';
@@ -23,19 +24,24 @@ interface HelpModalProps {
 
 export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModalProps) {
   const lesson = useLessonMeasurement(mode); // measurement-only
+  const board = useRef<HTMLDivElement>(null);
+  useSurfaceMeasurement(board, lesson.context, 'lesson', 'board');
   const heading = useRef<HTMLHeadingElement>(null);
   const blockedUntil = useRef(0);
   const onCloseRef = useRef(onClose);
-  const moveRef = useRef<(direction: Direction) => void>(() => {});
+  const moveRef = useRef<(direction: Direction, input: 'key') => void>(() => {});
   const motionId = useRef(0);
   const returnTimer = useRef<number | undefined>(undefined);
   const [position, setPosition] = useState(start);
   const [motion, setMotion] = useState<HelpMotion>(null);
   const [respawnKey, setRespawnKey] = useState(0);
   const [landed, setLanded] = useState(true);
-  const swipe = useBoardSwipe(move);
   const solved = position === goal && landed;
   const step = steps[!landed && motion?.kind === 'slide' ? motion.from : position];
+  const nextStep = Math.min(steps[position].progress + 1, lessonPuzzle.optimalMoves);
+  const swipe = useBoardSwipe(move, input => {
+    if (!solved) measureInput(input, input === 'tap' ? 'short' : 'blocked');
+  });
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -56,7 +62,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
       if (direction) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) moveRef.current(direction);
+        if (!e.repeat) moveRef.current(direction, 'key');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -88,16 +94,28 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
     if (position === goal) returnTimer.current = window.setTimeout(() => onCloseRef.current(), 1000);
   }
 
-  function move(direction: Direction) {
-    if (solved || performance.now() < blockedUntil.current) return;
+  /** The lesson accepts moves while its renderer is still loading. */
+  function measureInput(input: 'tap' | 'cancel' | 'swipe' | 'key', outcome: 'short' | 'blocked' | 'attempt' | 'wrong') {
+    const rendered = board.current?.querySelector('[data-mazle-rendered="true"]');
+    lesson.input(input, rendered ? outcome : 'early', nextStep);
+  }
+
+  /** Distinguish a blocked slide from an input that diverges from the displayed hint. */
+  function move(direction: Direction, input: 'key' | 'swipe' = 'swipe') {
+    if (solved) return;
+    if (performance.now() < blockedUntil.current) {
+      measureInput(input, 'blocked');
+      return;
+    }
     const slide = lessonMove(position, direction);
+    measureInput(input, slide && direction === step.direction ? 'attempt' : 'wrong');
     if (!slide) {
       motionId.current += 1;
       setMotion({ id: motionId.current, kind: 'bump', direction });
       return;
     }
     const { to: next, pathLength } = slide;
-    lesson.move(next === goal); // measurement-only
+    lesson.move(next === goal, steps[next].progress); // measurement-only
     const timing = getMoveTiming(pathLength);
     blockedUntil.current = Number.POSITIVE_INFINITY;
     motionId.current += 1;
@@ -124,7 +142,7 @@ export default function HelpModal({ onClose, mode = 'trail', skinId }: HelpModal
           <h2 ref={heading} tabIndex={-1} id="help-title">Reach the star</h2>
           <button aria-label="Close" onClick={onClose}>×</button>
         </div>
-        <div className={styles.board} {...swipe}>
+        <div ref={board} className={styles.board} {...swipe}>
           <HelpMaze position={position} motion={motion} respawnKey={respawnKey} hint={position === reboundStop && landed} skinId={skinId} onMoveLand={handleMoveLand} />
           {landed && step.direction && (
             <HelpGesture key={respawnKey} position={position} direction={step.direction} />

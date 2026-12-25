@@ -64,8 +64,11 @@ function Lesson({ open, onClose, mode = 'trail', skinId }: HelpModalProps) {
   const solved = position === goal && landed;
   const step = steps[!landed && motion?.kind === 'slide' ? motion.from : position];
   const nextStep = Math.min(steps[position].progress + 1, lessonPuzzle.optimalMoves);
-  const swipe = useBoardSwipe(move, input => {
-    if (!solved) measureInput(input, input === 'tap' ? 'short' : 'blocked');
+  const swipe = useBoardSwipe(move, (input, target) => {
+    if (input === 'tap' && target === dialog.current) return onClose();
+    if (!solved && board.current?.contains(target)) {
+      measureInput(input, input === 'tap' ? 'short' : 'blocked');
+    }
   });
 
   useEffect(() => {
@@ -176,21 +179,21 @@ function Lesson({ open, onClose, mode = 'trail', skinId }: HelpModalProps) {
       aria-labelledby="help-title"
       data-testid={open ? 'help-modal' : undefined}
       data-mode={mode}
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      {...swipe}
     >
       {!ready && slowLoad && (
         <button className={styles.cancel} onClick={onClose} aria-label="Cancel loading practice">
           Loading practice… ×
         </button>
       )}
-      <div className={styles.card} onClick={e => e.stopPropagation()}>
+      <div className={styles.card}>
       <div className={styles.content}>
         <div className={styles.heading}>
           <button aria-label="Restart practice" onClick={() => placePlayer(start)}>↺</button>
           <h2 ref={heading} tabIndex={-1} id="help-title">Reach the star</h2>
           <button aria-label="Close" onClick={onClose}>×</button>
         </div>
-        <div ref={board} className={styles.board} {...swipe}>
+        <div ref={board} className={styles.board}>
           <HelpMaze
             open={open}
             position={position}

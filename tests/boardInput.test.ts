@@ -60,6 +60,42 @@ test('board gestures preserve the threshold and distinguish taps and lost captur
   assert.deepEqual(events, ['tap', 'cancel', Direction.RIGHT]);
 });
 
+test('a full-screen swipe surface distinguishes backdrop taps from captured releases and control presses', () => {
+  let swipe!: ReturnType<typeof useBoardSwipe>;
+  const events: string[] = [];
+  const backdrop: object = { closest: () => null, setPointerCapture() {} };
+  const heading = { closest: () => null };
+  const control = { closest: () => true };
+  function Tutorial() {
+    swipe = useBoardSwipe(
+      direction => events.push(direction),
+      (kind, target) => events.push(kind === 'tap' && target === backdrop ? 'dismiss' : kind),
+    );
+    return null;
+  }
+  renderToStaticMarkup(createElement(Tutorial));
+  const pointer = (x: number, y: number, target: object = backdrop) => ({
+    clientX: x, clientY: y, pointerId: 1, button: 0, isPrimary: true, target, currentTarget: backdrop,
+  } as unknown as PointerEvent<HTMLElement>);
+
+  swipe.onPointerDown(pointer(50, 50, heading));
+  swipe.onPointerUp(pointer(50, 50));
+  swipe.onPointerDown(pointer(50, 50, control));
+  swipe.onPointerUp(pointer(50, 100));
+  swipe.onPointerDown(pointer(50, 50));
+  swipe.onPointerUp(pointer(50, 100));
+  swipe.onPointerDown(pointer(50, 50, heading));
+  swipe.onPointerUp(pointer(100, 50));
+  swipe.onPointerDown(pointer(50, 50));
+  swipe.onPointerMove(pointer(50, 100));
+  swipe.onPointerUp(pointer(50, 50));
+  swipe.onPointerDown(pointer(50, 50));
+  swipe.onPointerUp(pointer(100, 100));
+  swipe.onPointerDown(pointer(50, 50));
+  swipe.onPointerUp(pointer(51, 49));
+  assert.deepEqual(events, ['tap', Direction.DOWN, Direction.RIGHT, 'cancel', 'cancel', 'dismiss']);
+});
+
 test('fixed routes retain later points of friction while open-ended games stay bounded', () => {
   for (const surface of ['daily', 'archive', 'lesson', 'challenge'] as const) {
     const samples: number[] = [];

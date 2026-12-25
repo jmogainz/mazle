@@ -2,7 +2,10 @@
   composes: overlay from './ResultSurface.module.css';
   z-index: 1300;
   outline: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
+.overlay, .card, .board { touch-action: none; }
 .overlay[hidden] { display: none; }
 .overlay.preparing {
   animation: none;
@@ -63,12 +66,10 @@
   margin: 10px auto;
   cursor: grab;
   position: relative;
-  touch-action: none;
-  user-select: none;
   overflow: hidden;
   color: #234356;
 }
-.board:not(:has(canvas)) [data-swipe], .board:active [data-swipe] { visibility: hidden; }
+.board:not(:has(canvas)) [data-swipe], .overlay:active [data-swipe] { visibility: hidden; }
 .board canvas { display: block; height: auto; width: 100%; pointer-events: none; }
 /* Keep the ice underlay inside the outer wall when scaled to fractional pixels. */
 .board canvas:first-child { clip-path: inset(1px); }
